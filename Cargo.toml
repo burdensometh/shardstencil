@@ -1,0 +1,13 @@
+[package]
+name = "shardstencil"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "shardstencil"
+path = "src/main.rs"
