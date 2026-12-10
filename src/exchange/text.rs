@@ -9,7 +9,14 @@ pub struct TextWriter<W> {
 
 impl<W: Write> TextWriter<W> {
     pub fn new(mut output: W, version: Version) -> Result<Self> {
-        writeln!(output, "shardtext {}", version.number())?;
+        // SSW3 adds only an archive-level stencil section; its group and channel
+        // text representation is identical to shardtext 2.
+        let text_version = if version == Version::V3 {
+            Version::V2
+        } else {
+            version
+        };
+        writeln!(output, "shardtext {}", text_version.number())?;
         Ok(Self {
             output,
             version,

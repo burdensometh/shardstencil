@@ -1,9 +1,10 @@
 use crate::index::DirectoryBuilder;
 use crate::model::{Code, Fault, Group, Limits, Result, Version, Word};
 use crate::wire::{
-    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, ENTRY_SIZE,
-    FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
+    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, StencilRecord,
+    StencilRegistry, CHANNEL_SIZE, ENTRY_SIZE, FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
 };
+use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write};
 
 struct Active {
@@ -21,6 +22,7 @@ pub struct ArchiveWriter<W> {
     directory: DirectoryBuilder,
     active: Option<Active>,
     failed: bool,
+    stencils: BTreeMap<u32, StencilRecord>,
 }
 
 impl<W: Write + Seek> ArchiveWriter<W> {
@@ -38,7 +40,34 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             directory: DirectoryBuilder::default(),
             active: None,
             failed: false,
+            stencils: BTreeMap::new(),
         })
+    }
+
+    pub const fn version_used(&self) -> Version {
+        self.version
+    }
+
+    /// Attach the provenance record for a group. Only SSW3 archives carry
+    /// stencils; fixed-header dialects reject them so no source can be claimed
+    /// in a file whose format has no place for it.
+    pub fn stencil(&mut self, record: StencilRecord) -> Result<()> {
+        if self.version != Version::V3 {
+            return Err(Fault::new(
+                Code::Conflict,
+                "stencils require an SSW3 archive",
+            )
+            .in_group(record.group));
+        }
+        if self.stencils.contains_key(&record.group) {
+            return Err(Fault::new(
+                Code::Conflict,
+                "group already has a stencil record",
+            )
+            .in_group(record.group));
+        }
+        self.stencils.insert(record.group, record);
+        Ok(())
     }
 
     pub fn begin(&mut self, group: Group) -> Result<()> {
@@ -176,6 +205,22 @@ impl<W: Write + Seek> ArchiveWriter<W> {
         let directory_start = self.directory.next_start();
         let directory_length = u64::from(count) * ENTRY_SIZE as u64;
         let directory_crc = self.directory.write(&mut self.output)?;
+
+        let mut file_end = directory_start + directory_length;
+        if self.version == Version::V3 {
+            self.check_stencil_groups()?;
+            let stencil_start = directory_start + directory_length;
+            let registry = StencilRegistry::new(self.stencils.into_values().collect());
+            let section = registry.encode()?;
+            let footprint = stencil_start
+                .checked_add(section.len() as u64)
+                .expect("stencil section within file bounds");
+            Limits::bound("file bytes", footprint, self.limits.file_bytes)?;
+            self.output.seek(SeekFrom::Start(stencil_start))?;
+            self.output.write_all(&section)?;
+            file_end = footprint;
+        }
+
         let header = FileHeader {
             version: self.version,
             count,
@@ -186,9 +231,22 @@ impl<W: Write + Seek> ArchiveWriter<W> {
         self.output.seek(SeekFrom::Start(0))?;
         self.output.write_all(&header.encode())?;
         self.output.flush()?;
-        self.output
-            .seek(SeekFrom::Start(directory_start + directory_length))?;
+        self.output.seek(SeekFrom::Start(file_end))?;
         Ok(self.output)
+    }
+
+    fn check_stencil_groups(&self) -> Result<()> {
+        let known: std::collections::BTreeSet<u32> = self.directory.ids().collect();
+        for id in self.stencils.keys() {
+            if !known.contains(id) {
+                return Err(Fault::new(
+                    Code::Conflict,
+                    "stencil references a group absent from the archive",
+                )
+                .in_group(*id));
+            }
+        }
+        Ok(())
     }
 
     fn ensure_writable(&self) -> Result<()> {

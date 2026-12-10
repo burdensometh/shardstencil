@@ -5,6 +5,7 @@ mod convert;
 mod locate;
 mod profile;
 mod projection;
+mod provenance;
 mod slice;
 mod statistics;
 
@@ -15,5 +16,6 @@ pub use convert::{recover, transcode, unpack, Conversion, Recovery};
 pub use locate::{describe_word, locate, LocationRequest};
 pub use profile::{reprofile, show_profile, ProfileSummary};
 pub use projection::{export, export_where, ExportFormat, ExportSummary};
+pub use provenance::{resolve_origin, GroupGeometry, OriginHop, OriginTrace};
 pub use slice::{slice, SliceMode, SliceSummary};
 pub use statistics::{statistics, statistics_where, StatisticsSummary};

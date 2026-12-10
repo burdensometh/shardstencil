@@ -22,6 +22,7 @@ pub enum Code {
     Projection,
     Conflict,
     Publication,
+    Provenance,
 }
 
 impl Code {
@@ -44,6 +45,7 @@ impl Code {
             Self::Projection => "projection",
             Self::Conflict => "conflict",
             Self::Publication => "publication",
+            Self::Provenance => "provenance",
         }
     }
 }

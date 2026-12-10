@@ -1,5 +1,5 @@
 use super::Hierarchy;
-use crate::model::{Code, Fault, Limits, Result, Scope};
+use crate::model::{Code, Fault, Limits, Result, Scope, Version};
 use crate::wire::{Crc32, Entry, FileHeader, ENTRY_SIZE, FILE_HEADER_SIZE, GROUP_HEADER_SIZE};
 use std::io::Write;
 
@@ -25,9 +25,32 @@ impl Directory {
                 Fault::new(Code::Directory, "directory length does not match count").at(16),
             );
         }
-        if header.directory_start < FILE_HEADER_SIZE as u64
-            || header.directory_start.checked_add(expected) != Some(len)
-        {
+        if header.directory_start < FILE_HEADER_SIZE as u64 {
+            return Err(
+                Fault::new(Code::Directory, "directory does not terminate at file end").at(8),
+            );
+        }
+        let directory_end = header
+            .directory_start
+            .checked_add(expected)
+            .ok_or_else(|| Fault::new(Code::Directory, "directory extent overflows").at(8))?;
+        if header.version == Version::V3 {
+            // The stencil section follows the directory and runs to file end.
+            if header.stencil_start() != directory_end {
+                return Err(Fault::new(
+                    Code::Directory,
+                    "stencil section must begin immediately after the directory",
+                )
+                .at(8));
+            }
+            if header.stencil_start() >= len {
+                return Err(Fault::new(
+                    Code::Directory,
+                    "archive ends before the stencil section",
+                )
+                .at(8));
+            }
+        } else if directory_end != len {
             return Err(
                 Fault::new(Code::Directory, "directory does not terminate at file end").at(8),
             );
@@ -125,6 +148,10 @@ impl DirectoryBuilder {
 
     pub fn count(&self) -> u32 {
         self.entries.len() as u32
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.entries.iter().map(|entry| entry.id)
     }
 
     pub fn check_group(&self, id: u32, parent: Option<u32>, depth: u16) -> Result<()> {

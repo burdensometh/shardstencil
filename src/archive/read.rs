@@ -3,8 +3,8 @@ use super::row::{decode_columns, Cell, DecodedRow};
 use crate::index::Directory;
 use crate::model::{Code, Fault, Group, Layout, Limits, Meter, Result, Selection, Version, Word};
 use crate::wire::{
-    decode_channel, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, FILE_HEADER_SIZE,
-    GROUP_HEADER_SIZE,
+    decode_channel, Crc32, Entry, FileHeader, GroupHeader, StencilRegistry, CHANNEL_SIZE,
+    FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
 };
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -15,6 +15,7 @@ pub struct Archive<R> {
     input: Input<R>,
     header: FileHeader,
     directory: Directory,
+    stencils: StencilRegistry,
     page: Vec<u8>,
 }
 
@@ -45,12 +46,18 @@ impl<R: Read + Seek> Archive<R> {
         let mut bytes = vec![0; size];
         input.read_at(header.directory_start, &mut bytes)?;
         let directory = Directory::from_bytes(header, input.len(), &bytes, limits)?;
+        let stencils = read_stencils(&mut input, header, &directory)?;
         Ok(Self {
             input,
             header,
             directory,
+            stencils,
             page: vec![0; limits.page_bytes],
         })
+    }
+
+    pub const fn stencils(&self) -> &StencilRegistry {
+        &self.stencils
     }
 
     pub const fn version(&self) -> Version {
@@ -266,4 +273,37 @@ impl<R: Read + Seek> GroupReader<'_, R> {
         let length = usize::from(cell.channel.width.bytes());
         Ok((cell, self.row_bytes[shift..shift + length].to_vec()))
     }
+}
+
+fn read_stencils<R: Read + Seek>(
+    input: &mut Input<R>,
+    header: FileHeader,
+    directory: &Directory,
+) -> Result<StencilRegistry> {
+    if header.version != Version::V3 {
+        return Ok(StencilRegistry::default());
+    }
+    let stencil_start = header.stencil_start();
+    let end = input.len();
+    let length = end.checked_sub(stencil_start).ok_or_else(|| {
+        Fault::new(Code::Directory, "stencil section starts beyond the file").at(stencil_start)
+    })?;
+    let mut bytes = vec![0u8; usize::try_from(length).map_err(|_| {
+        Fault::new(Code::Directory, "stencil section is too large to decode").at(stencil_start)
+    })?];
+    input.read_at(stencil_start, &mut bytes)?;
+    let registry = StencilRegistry::decode(&bytes, stencil_start)?;
+    // Every stencil must name a group the directory knows; an orphan record
+    // would describe an origin that cannot belong to this archive.
+    for record in registry.iter() {
+        if directory.entry(record.group).is_none() {
+            return Err(Fault::new(
+                Code::Directory,
+                format!("stencil names unknown group {}", record.group),
+            )
+            .in_group(record.group)
+            .at(stencil_start));
+        }
+    }
+    Ok(registry)
 }

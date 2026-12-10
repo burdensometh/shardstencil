@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 pub enum Version {
     V1,
     V2,
+    /// SSW3 keeps the SSW2 channel encoding and appends a protected stencil
+    /// section that records where each sliced word came from.
+    V3,
 }
 
 impl Version {
@@ -12,7 +15,13 @@ impl Version {
         match self {
             Self::V1 => 1,
             Self::V2 => 2,
+            Self::V3 => 3,
         }
+    }
+
+    /// V2 and V3 carry per-channel decimal places in the channel descriptor.
+    pub const fn has_channel_places(self) -> bool {
+        matches!(self, Self::V2 | Self::V3)
     }
 }
 
@@ -199,7 +208,7 @@ impl Layout {
     }
 
     pub fn check_version(&self, version: Version) -> Result<u8> {
-        if version == Version::V2 {
+        if version.has_channel_places() {
             return Ok(0);
         }
         let first = self.channels[0].calibration.places();

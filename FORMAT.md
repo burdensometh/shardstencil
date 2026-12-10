@@ -1,6 +1,8 @@
 # ShardStencil archive format
 
-The SSW1 and SSW2 signatures identify two scale dialects. All metadata integers use little endian. Each group's fixed-width measurement words use its declared byte order. A group's row stride is the sum of its channel widths in descriptor order. Signed words use two's complement. Unit codes are opaque unsigned identifiers that downstream readers can match, including code zero.
+The SSW1, SSW2 and SSW3 signatures identify three dialects. All metadata integers use little endian. Each group's fixed-width measurement words use its declared byte order. A group's row stride is the sum of its channel widths in descriptor order. Signed words use two's complement. Unit codes are opaque unsigned identifiers that downstream readers can match, including code zero.
+
+SSW3 is the provenance dialect. Its group and channel encoding is identical to SSW2; it only adds a protected **stencil section** after the directory that records where every sliced word came from. The section begins at the first byte after the directory (`directory_start + directory_length`), so its position needs no header field and the 40-byte file header stays byte-compatible with SSW2.
 
 ## File header (40 bytes)
 
@@ -56,7 +58,7 @@ The channel table begins immediately after the group header. A row begins immedi
 | 0 | 4 | Positive channel ID, unique within the group |
 | 4 | 1 | Word size of 1, 2, 3, 4, 6 or 8 bytes |
 | 5 | 1 | Signedness, 0 unsigned or 1 signed |
-| 6 | 1 | Decimal places in SSW2, zero in SSW1 |
+| 6 | 1 | Decimal places in SSW2/SSW3, zero in SSW1 |
 | 7 | 1 | Zero |
 | 8 | 8 | Signed, nonzero gain |
 | 16 | 8 | Signed bias |
@@ -64,6 +66,26 @@ The channel table begins immediately after the group header. A row begins immedi
 | 26 | 6 | Zero |
 
 Exact measurement is `(word × gain + bias) / 10^places`, with places from 0 through 18. With 64-bit raw words and signed 64-bit coefficients, the signed 128-bit numerator is exact. Measurement comparison uses normalized decimals and never passes through floating point.
+
+## Stencil section (SSW3 only)
+
+A stencil records how one group of a sliced archive maps back to the archive it was cut from, and the chain of parent hops reaching the original archive. The section starts immediately after the directory and runs to the end of the file. It begins with a 24-byte header:
+
+| Offset | Size | Field |
+| ---: | ---: | --- |
+| 0 | 4 | ASCII STN1 |
+| 4 | 4 | Number of stencil blocks |
+| 8 | 8 | Block-region byte length |
+| 16 | 4 | CRC-32 of every block and every directory entry |
+| 20 | 4 | Zero |
+
+The block region holds one variable-length block per group, followed by a 40-byte fixed directory entry per block. A block starts with a 24-byte header giving the group id, a structural flag, the hop count, output row count, channel count and total block length. Its body is, in order:
+
+1. One 24-byte hop per parent archive: absolute first-row offset (u64), parent row stride (u32), parent group id (u32), and four zero bytes. Hop 0 is the direct parent; later hops reach older archives.
+2. One length-prefixed row table per hop. Each table is a u32 entry count followed by that many u32 row indices; `table[output_row]` is the row inside that hop's archive.
+3. One variable-length channel map per retained channel: channel id (u32), width (u8), hop-offset count (u16), one zero byte, then one u32 in-row channel offset per hop.
+
+A **structural block** sets its flag and stores no hops, row tables or channels. Because an ancestry group has no measurement words, it can never be assigned an origin: a lookup on it fails rather than inventing a source. The section CRC guards every block and directory entry, and origin resolution additionally reconciles each record against the current group's CRC-verified layout, row count and channel extents before reporting any location. A mismatch names the group and range and is rejected as a provenance fault instead of claiming a source.
 
 ## Text formats
 

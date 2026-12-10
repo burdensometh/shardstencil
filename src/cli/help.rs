@@ -106,6 +106,10 @@ pub(super) fn print(mut output: impl Write, topic: Option<&str>) -> Result<()> {
             output,
             "Ancestry retains required parents as empty groups; standalone removes absent parents."
         )?;
+        writeln!(
+            output,
+            "The result is an SSW3 archive with a stencil section so locate can trace each word back to the original archive."
+        )?;
     }
     writeln!(
         output,

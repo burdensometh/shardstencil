@@ -1,5 +1,6 @@
 use crate::archive::Archive;
 use crate::model::{Code, Fault, Result};
+use crate::report::{resolve_origin, GroupGeometry};
 use std::io::{Read, Seek, Write};
 
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +59,35 @@ pub fn describe_word<R: Read + Seek>(
             calibration.bias(),
             exact.coefficient(),
             exact.places()
+        )?;
+    }
+
+    // Provenance is reported only after the current word has been located and
+    // CRC-verified normally. A stencil that cannot be reconciled with this
+    // archive fails the whole command rather than printing a false origin.
+    let metadata = reader.metadata().clone();
+    let geometry = GroupGeometry::from_verified(&metadata);
+    let row_count = metadata.entry.rows;
+    if let Some(trace) =
+        resolve_origin(archive, &geometry, request.group, request.row, request.channel, row_count)?
+    {
+        for (index, hop) in trace.hops.iter().enumerate() {
+            writeln!(
+                output,
+                "origin hop={} group={} row={} channel-offset={} start={} end={}",
+                index, hop.group, hop.row, hop.channel_offset, hop.start, hop.end
+            )?;
+        }
+        let root = trace.original();
+        writeln!(
+            output,
+            "original group={} row={} channel-offset={} start={} end={} hops={}",
+            root.group,
+            root.row,
+            root.channel_offset,
+            root.start,
+            root.end,
+            trace.depth()
         )?;
     }
     Ok(())

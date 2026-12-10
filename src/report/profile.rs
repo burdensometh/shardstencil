@@ -2,7 +2,6 @@ use crate::archive::{Archive, ArchiveWriter};
 use crate::exchange::{ProfileMode, ProfilePlan};
 use crate::model::{Limits, Result, Scope};
 use std::io::{Read, Seek, Write};
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProfileSummary {
     pub groups: u64,
@@ -38,6 +37,8 @@ pub fn reprofile<R: Read + Seek>(
     let mut writer = ArchiveWriter::new(output, archive.version(), limits)?;
     let mut summary = ProfileSummary::default();
     for entry in entries {
+        // Capture provenance before the mutable group reader borrows archive.
+        let stencil = archive.stencils().get(entry.id).cloned();
         let mut reader = archive.group(entry.id)?;
         let profile = plan.apply(&reader.metadata().specification, mode)?;
         if profile.source.order != profile.target.order {
@@ -59,6 +60,11 @@ pub fn reprofile<R: Read + Seek>(
             summary.rows += 1;
         }
         writer.end()?;
+        // Reprofiling re-encodes the same rows and channels in place, so any
+        // provenance the input carried still describes this group exactly.
+        if let Some(stencil) = stencil {
+            writer.stencil(stencil)?;
+        }
         summary.groups += 1;
     }
     writer.finish()?;

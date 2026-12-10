@@ -16,11 +16,17 @@ pub struct FileHeader {
 }
 
 impl FileHeader {
+    /// SSW3 stencil sections begin immediately after the directory.
+    pub const fn stencil_start(self) -> u64 {
+        self.directory_start + self.directory_length
+    }
+
     pub fn encode(self) -> [u8; FILE_HEADER_SIZE] {
         let mut bytes = [0; FILE_HEADER_SIZE];
         let magic = match self.version {
             Version::V1 => b"SSW1",
             Version::V2 => b"SSW2",
+            Version::V3 => b"SSW3",
         };
         put(&mut bytes, 0, magic);
         put(&mut bytes, 4, &self.count.to_le_bytes());
@@ -36,6 +42,7 @@ impl FileHeader {
         let version = match &bytes[..4] {
             b"SSW1" => Version::V1,
             b"SSW2" => Version::V2,
+            b"SSW3" => Version::V3,
             _ => return Err(Fault::new(Code::FileHeader, "unrecognized format signature").at(0)),
         };
         if Crc32::digest(&bytes[..32]) != u32_at(bytes, 32) {
@@ -171,7 +178,7 @@ impl GroupHeader {
         }
         let valid_scale = match version {
             Version::V1 => self.shared_places <= 18,
-            Version::V2 => self.shared_places == 0,
+            Version::V2 | Version::V3 => self.shared_places == 0,
         };
         if !valid_scale {
             return Err(fault(Code::Scale, "invalid group scale", 19));

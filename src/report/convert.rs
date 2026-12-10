@@ -52,6 +52,7 @@ pub fn transcode<R: Read + Seek>(
     let mut writer = ArchiveWriter::new(output, version, limits)?;
     let entries = archive.directory().entries().to_vec();
     for entry in entries {
+        let stencil = archive.stencils().get(entry.id).cloned();
         let mut reader = archive.group(entry.id)?;
         let specification = at_scale(&reader.metadata().specification, target_places)
             .map_err(|fault| fault.in_group(entry.id).at(entry.start))?;
@@ -60,6 +61,13 @@ pub fn transcode<R: Read + Seek>(
             writer.row(&reader.raw_row(row)?)?;
         }
         writer.end()?;
+        // Transcoding preserves rows, channels and their positions; carry the
+        // provenance across when both dialects support stencils (SSW3 -> SSW3).
+        if version == Version::V3 {
+            if let Some(stencil) = stencil {
+                writer.stencil(stencil)?;
+            }
+        }
         summary.groups += 1;
         summary.rows += u64::from(entry.rows);
     }
@@ -114,6 +122,7 @@ pub fn recover<R: Read + Seek>(
             });
             continue;
         }
+        let stencil = archive.stencils().get(entry.id).cloned();
         let mut reader = match archive.group(entry.id) {
             Ok(reader) => reader,
             Err(fault) => {
@@ -126,6 +135,9 @@ pub fn recover<R: Read + Seek>(
             writer.row(&reader.raw_row(row)?)?;
         }
         writer.end()?;
+        if let Some(stencil) = stencil {
+            writer.stencil(stencil)?;
+        }
         retained.insert(entry.id);
         result.converted.groups += 1;
         result.converted.rows += u64::from(entry.rows);
