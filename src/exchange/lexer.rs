@@ -88,6 +88,12 @@ impl<'a> Tokens<'a> {
             .ok_or_else(|| Fault::new(Code::TextSyntax, format!("missing {label}")))
     }
 
+    /// Consume and return the next token if the line still has one. Used for
+    /// optional trailing fields such as a channel's byte-order selector.
+    pub fn optional_token(&mut self) -> Option<&'a str> {
+        self.rest.next()
+    }
+
     pub fn number<T>(&mut self, label: &str) -> Result<T>
     where
         T: FromStr,

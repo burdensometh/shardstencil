@@ -1,6 +1,7 @@
 use super::TextWriter;
 use crate::model::{
-    Calibration, Channel, Group, Layout, Order, Result, Signedness, Version, Width, Word,
+    Calibration, Channel, ChannelOrder, Group, Layout, Order, Result, Signedness, Version, Width,
+    Word,
 };
 use std::io::Write;
 
@@ -23,6 +24,8 @@ fn channel(
         signedness,
         calibration: scale,
         unit,
+        // The demonstration board keeps every channel on its group order.
+        order: ChannelOrder::Inherit,
     }
 }
 

@@ -37,8 +37,12 @@ pub(super) fn decode_columns(
         let delta = layout.offset(column).expect("validated column index") as usize;
         let end = delta + usize::from(channel.width.bytes());
         let absolute = start + delta as u64;
-        let raw = decode_word(&bytes[delta..end], channel, group.order)
-            .map_err(|fault| fault.at(absolute))?;
+        let raw = decode_word(
+            &bytes[delta..end],
+            channel,
+            channel.order.resolve(group.order),
+        )
+        .map_err(|fault| fault.at(absolute))?;
         cells.push(Cell {
             channel,
             offset: absolute,

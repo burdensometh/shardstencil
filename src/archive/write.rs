@@ -122,7 +122,7 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             encode_word(
                 word,
                 channel,
-                active.header.order,
+                channel.order.resolve(active.header.order),
                 &mut active.row[cursor..end],
             )
             .map_err(group_error)?;

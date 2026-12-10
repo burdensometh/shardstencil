@@ -92,12 +92,14 @@ fn describe_channel(output: &mut impl Write, group: &VerifiedGroup) -> Result<()
             .layout
             .offset(column)
             .expect("layout column");
+        let order = channel.order.resolve(group.entry.order);
         writeln!(
             output,
-            "channel group={} id={} word={} row_offset={} gain={} bias={} places={} unit={}",
+            "channel group={} id={} word={} order={} row_offset={} gain={} bias={} places={} unit={}",
             group.entry.id,
             channel.id,
             channel.word_type(),
+            order.name(),
             shift,
             calibration.gain(),
             calibration.bias(),

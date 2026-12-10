@@ -5,7 +5,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pack",
         "SOURCE ARCHIVE [--version 1|2]",
-        "Import a shardtext file; use - to read text from stdin.",
+        "Import a shardtext file; channel lines may end with inherit, le or be. Use - for stdin.",
     ),
     (
         "unpack",

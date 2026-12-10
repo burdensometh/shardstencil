@@ -31,6 +31,64 @@ impl Order {
     }
 }
 
+/// Byte-order declaration attached to a single channel.
+///
+/// A channel may inherit the byte order declared by its group (the legacy
+/// behavior), or fix itself to little or big endian independently of the
+/// acquisition board's group order. The channel descriptor order byte uses
+/// codes `0`, `1`, `2`; code `0` is the reserved zero byte found in every
+/// archive written before per-channel orders existed, so old archives keep
+/// their original interpretation as inheritance.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ChannelOrder {
+    #[default]
+    Inherit,
+    Little,
+    Big,
+}
+
+impl ChannelOrder {
+    pub const INHERIT_CODE: u8 = 0;
+    pub const LITTLE_CODE: u8 = 1;
+    pub const BIG_CODE: u8 = 2;
+
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Inherit => Self::INHERIT_CODE,
+            Self::Little => Self::LITTLE_CODE,
+            Self::Big => Self::BIG_CODE,
+        }
+    }
+
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            Self::INHERIT_CODE => Some(Self::Inherit),
+            Self::LITTLE_CODE => Some(Self::Little),
+            Self::BIG_CODE => Some(Self::Big),
+            _ => None,
+        }
+    }
+
+    /// Resolve the declaration against the group order that is in effect when
+    /// the channel inherits.
+    pub const fn resolve(self, group: Order) -> Order {
+        match self {
+            Self::Inherit => group,
+            Self::Little => Order::Little,
+            Self::Big => Order::Big,
+        }
+    }
+
+    /// Canonical token used by the text and profile writers.
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Inherit => "inherit",
+            Self::Little => "le",
+            Self::Big => "be",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Signedness {
     Signed,
@@ -125,6 +183,7 @@ pub struct Channel {
     pub signedness: Signedness,
     pub calibration: Calibration,
     pub unit: u16,
+    pub order: ChannelOrder,
 }
 
 impl Channel {

@@ -1,6 +1,6 @@
 # ShardStencil
 
-ShardStencil converts synthetic instrument measurements between text, fixed-word binary archives, and tabular output. Each group has a byte order, its own channel layout, and an optional parent group. The archive retains original integer words and the exact scale used to interpret them. The CLI reports the physical file location of each exported word.
+ShardStencil converts synthetic instrument measurements between text, fixed-word binary archives, and tabular output. Each group has a byte order, its own channel layout, and an optional parent group. A channel line may inherit the group order or pin that channel explicitly to big-endian (`be`) or little-endian (`le`) with an optional trailing `inherit`/`le`/`be` token, so one group can mix channels from acquisition boards with different word orders. The archive retains original integer words and the exact scale used to interpret them. The CLI reports the physical file location of each exported word.
 
 ## Build and try it
 
@@ -33,6 +33,8 @@ shardstencil compare demo.ssw copy.ssw --mode representation
 Select groups by exact ID or by an entire subtree. A row interval is zero-based and half-open within each selected group. The default numeric display is exact. Requested fewer decimal places use nearest-even rounding for both signs. JSONL stores raw words and values as strings so a consumer can retain their precision. Use `--min`, `--max` and `--unit` to filter exact measurements before rendering. The lower bound is inclusive and the upper bound is exclusive. Use `--require-channels` to diagnose groups missing any selected channel. Compare can restrict the comparison to one group or to each archive’s view of a subtree. `locate --detail` includes the physical bytes and calibration calculation. `audit --format jsonl` writes group, channel and summary events.
 
 The directory validates spans and hierarchy before group interpretation starts. Each selected group must pass header, layout and body checks before export. Audit and table export can report a bad group and continue into a separately bounded group. Strict operations such as `unpack`, `convert` and `reprofile` stop on the first rejected group. `recover` writes healthy branches, omitting descendants whose parent was omitted. File inputs must stay unchanged for the duration of a command.
+
+A channel order code other than `0` (inherit), `1` (little) or `2` (big) is reported at that channel descriptor's order byte (descriptor offset 7) and rejects only its owning group; independent neighboring groups still audit, export and locate. Archives and text written before per-channel orders existed have zero/omitted selectors and keep the original group-order interpretation. `unpack` emits the canonical `inherit`/`le`/`be` token on every channel line, so unpack→pack and profile→reprofile reproduce the archive bytes.
 
 | Exit | Meaning |
 | --- | --- |

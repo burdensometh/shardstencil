@@ -1,4 +1,4 @@
-use crate::model::{Code, Fault, Order, Result};
+use crate::model::{ChannelOrder, Code, Fault, Order, Result};
 
 pub fn word_order(value: u8, code: Code, offset: u64) -> Result<Order> {
     match value {
@@ -6,6 +6,19 @@ pub fn word_order(value: u8, code: Code, offset: u64) -> Result<Order> {
         1 => Ok(Order::Big),
         _ => Err(Fault::new(code, format!("unknown byte order {value}")).at(offset)),
     }
+}
+
+/// Decode a channel descriptor's order byte (descriptor offset 7). The fault
+/// is pinned to that descriptor byte, so the caller can attribute the bad
+/// channel to its own group without touching neighboring groups.
+pub fn channel_order(value: u8, offset: u64) -> Result<ChannelOrder> {
+    ChannelOrder::from_code(value).ok_or_else(|| {
+        Fault::new(
+            Code::Layout,
+            format!("unknown channel byte order {value} (expected 0 inherit, 1 le, 2 be)"),
+        )
+        .at(offset)
+    })
 }
 
 pub const fn order_code(order: Order) -> u8 {

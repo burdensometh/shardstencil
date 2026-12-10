@@ -41,9 +41,15 @@ pub fn describe_word<R: Read + Seek>(
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join("/");
+    // The reported order is the one actually used for this word: an explicit
+    // channel selector overrides the group order; "inherit" resolves to it.
+    let order = cell
+        .channel
+        .order
+        .resolve(reader.metadata().entry.order);
     writeln!(output, "group={} path={path} row={} channel={} start={} end={} order={} kind={} raw={} value={} unit={}",
         request.group, request.row, request.channel, cell.offset, cell.offset + u64::from(cell.channel.width.bytes()),
-        reader.metadata().entry.order.name(), cell.channel.word_type(), cell.raw.value(), cell.exact(), cell.channel.unit)?;
+        order.name(), cell.channel.word_type(), cell.raw.value(), cell.exact(), cell.channel.unit)?;
     if detail {
         write!(output, "bytes=")?;
         for byte in wire {

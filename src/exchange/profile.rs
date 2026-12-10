@@ -1,5 +1,7 @@
 use super::lexer::{Lines, Tokens};
-use crate::model::{Calibration, Channel, Code, Fault, Group, Limits, Order, Result, Width, Word};
+use crate::model::{
+    Calibration, Channel, ChannelOrder, Code, Fault, Group, Limits, Order, Result, Width, Word,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 
@@ -178,14 +180,15 @@ impl ProfilePlan {
         for channel in group.layout.channels() {
             writeln!(
                 output,
-                "channel {} {} {} {} {} {} {}",
+                "channel {} {} {} {} {} {} {} {}",
                 group.id,
                 channel.id,
                 channel.word_type(),
                 channel.calibration.gain(),
                 channel.calibration.bias(),
                 channel.calibration.places(),
-                channel.unit
+                channel.unit,
+                channel.order.token()
             )?;
         }
         Ok(())
@@ -229,6 +232,24 @@ pub(super) fn parse_order(value: &str) -> Result<Order> {
     }
 }
 
+/// Parse the optional trailing order selector of a `channel` line. The bare
+/// absence of the token is handled by the caller as [`ChannelOrder::Inherit`];
+/// this accepts the canonical spellings plus a few unambiguous aliases so
+/// hand-written sheets from different board revisions keep loading.
+pub(super) fn parse_channel_order(value: &str) -> Result<ChannelOrder> {
+    match value {
+        "inherit" | "inherited" | "auto" | "default" | "same" | "-" => {
+            Ok(ChannelOrder::Inherit)
+        }
+        "le" | "little" | "little-endian" | "little_endian" => Ok(ChannelOrder::Little),
+        "be" | "big" | "big-endian" | "big_endian" => Ok(ChannelOrder::Big),
+        _ => Err(Fault::new(
+            Code::TextSyntax,
+            format!("invalid channel byte order {value}: expected inherit, le or be"),
+        )),
+    }
+}
+
 pub(super) fn parse_channel(tokens: &mut Tokens<'_>) -> Result<Channel> {
     let id = tokens.number("channel id")?;
     if id == 0 {
@@ -259,11 +280,18 @@ pub(super) fn parse_channel(tokens: &mut Tokens<'_>) -> Result<Channel> {
     let bias = tokens.number("bias")?;
     let places = tokens.number("scale places")?;
     let unit = tokens.number("unit code")?;
+    // The seventh field is optional. Omitting it (old text) and spelling
+    // "inherit" both select the group's byte order.
+    let order = match tokens.optional_token() {
+        Some(value) => parse_channel_order(value)?,
+        None => ChannelOrder::Inherit,
+    };
     Ok(Channel {
         id,
         width,
         signedness,
         calibration: Calibration::new(gain, bias, places)?,
         unit,
+        order,
     })
 }

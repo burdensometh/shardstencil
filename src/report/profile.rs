@@ -43,6 +43,19 @@ pub fn reprofile<R: Read + Seek>(
         if profile.source.order != profile.target.order {
             summary.physical_changes += 1;
         }
+        // A channel line may pin its own order even when the group order is
+        // untouched; count those declaration changes as physical reorders too.
+        for (source_channel, target_channel) in profile
+            .source
+            .layout
+            .channels()
+            .iter()
+            .zip(profile.target.layout.channels().iter())
+        {
+            if source_channel.order != target_channel.order {
+                summary.physical_changes += 1;
+            }
+        }
         writer.begin(profile.target.clone())?;
         let columns: Vec<_> = (0..profile.source.layout.channels().len()).collect();
         for row in 0..entry.rows {

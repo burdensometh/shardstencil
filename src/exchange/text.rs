@@ -35,13 +35,14 @@ impl<W: Write> TextWriter<W> {
             let scale = channel.calibration;
             writeln!(
                 self.output,
-                "channel {} {} {} {} {} {}",
+                "channel {} {} {} {} {} {} {}",
                 channel.id,
                 channel.word_type(),
                 scale.gain(),
                 scale.bias(),
                 scale.places(),
-                channel.unit
+                channel.unit,
+                channel.order.token()
             )?;
         }
         writeln!(self.output, "data")?;

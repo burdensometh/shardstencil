@@ -1,4 +1,4 @@
-use super::bytes::{i64_at, put, require_zero, u16_at, u32_at};
+use super::bytes::{channel_order, i64_at, put, require_zero, u16_at, u32_at};
 use crate::model::{Calibration, Channel, Code, Fault, Result, Signedness, Version, Width};
 
 pub const CHANNEL_SIZE: usize = 32;
@@ -11,6 +11,8 @@ pub fn encode_channel(channel: Channel, version: Version) -> [u8; CHANNEL_SIZE] 
     if version == Version::V2 {
         bytes[6] = channel.calibration.places();
     }
+    // Offset 7 carries the per-channel order code; 0 is legacy "inherit".
+    bytes[7] = channel.order.code();
     put(&mut bytes, 8, &channel.calibration.gain().to_le_bytes());
     put(&mut bytes, 16, &channel.calibration.bias().to_le_bytes());
     put(&mut bytes, 24, &channel.unit.to_le_bytes());
@@ -40,7 +42,9 @@ pub fn decode_channel(
         }
         Version::V2 => bytes[6],
     };
-    require_zero(&bytes[7..8], Code::Layout, at + 7)?;
+    // Byte 7 is the channel order selector. An out-of-range value is reported
+    // at this descriptor byte and fails only the group that owns the channel.
+    let order = channel_order(bytes[7], at + 7)?;
     require_zero(&bytes[26..32], Code::Layout, at + 26)?;
     let gain = i64_at(bytes, 8);
     let bias = i64_at(bytes, 16);
@@ -53,5 +57,6 @@ pub fn decode_channel(
         signedness,
         calibration,
         unit: u16_at(bytes, 24),
+        order,
     })
 }
