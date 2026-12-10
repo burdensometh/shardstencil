@@ -194,7 +194,8 @@ impl Arguments {
             .map(|version| match version.as_str() {
                 "1" => Ok(Version::V1),
                 "2" => Ok(Version::V2),
-                _ => Err(usage("--version must be 1 or 2")),
+                "3" => Ok(Version::V3),
+                _ => Err(usage("--version must be 1, 2 or 3")),
             })
             .transpose()
     }

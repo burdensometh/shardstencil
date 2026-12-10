@@ -4,7 +4,7 @@ use std::io::Write;
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pack",
-        "SOURCE ARCHIVE [--version 1|2]",
+        "SOURCE ARCHIVE [--version 1|2|3]",
         "Import a shardtext file; use - to read text from stdin.",
     ),
     (
@@ -14,7 +14,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "sample",
-        "[TEXT] [--version 1|2] [--extra-rows N]",
+        "[TEXT] [--version 1|2|3] [--extra-rows N]",
         "Write deterministic demonstration measurements.",
     ),
     (
@@ -49,7 +49,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "convert",
-        "ARCHIVE RESULT --version 1|2 [--scale N]",
+        "ARCHIVE RESULT --version 1|2|3 [--scale N]",
         "Re-encode a complete archive, optionally at an equivalent decimal scale.",
     ),
     (

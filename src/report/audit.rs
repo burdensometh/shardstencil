@@ -18,6 +18,7 @@ impl Issue {
             | Code::Integrity
             | Code::Budget
             | Code::Scale
+            | Code::Calibration
             | Code::Hierarchy => Ok(Self {
                 group: entry.id,
                 fault,
@@ -69,8 +70,13 @@ fn describe_metadata(output: &mut impl Write, group: &VerifiedGroup, path: &[u32
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join("/");
+    let calibration = if entry.seal != 0 {
+        "sealed"
+    } else {
+        "unsealed"
+    };
     writeln!(output,
-        "healthy group={} path={path} order={} rows={} channels={} start={} end={} first_row={} stride={} crc={:08x}",
+        "healthy group={} path={path} order={} rows={} channels={} start={} end={} first_row={} stride={} crc={:08x} calibration={calibration}",
         entry.id,
         entry.order.name(),
         entry.rows,
@@ -115,13 +121,26 @@ pub fn audit<R: Read + Seek>(
     layout: bool,
 ) -> Result<AuditSummary> {
     let entries = archive.directory().select(scope)?;
+    let calibration_protection = if archive.version().sealed() {
+        "sealed"
+    } else {
+        "unsealed"
+    };
     writeln!(
         output,
-        "archive version={} bytes={} selected={}",
+        "archive version={} bytes={} selected={} calibration={}",
         archive.version().number(),
         archive.file_size(),
-        entries.len()
+        entries.len(),
+        calibration_protection,
     )?;
+    if !archive.version().sealed() {
+        writeln!(
+            output,
+            "notice group scale declarations lack an independent calibration seal (dialect version {})",
+            archive.version().number()
+        )?;
+    }
     let mut summary = AuditSummary::default();
     for entry in entries {
         let path = archive

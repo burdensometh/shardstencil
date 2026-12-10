@@ -26,7 +26,13 @@ shardstencil compare demo.ssw copy.ssw --mode representation
 
 `slice` copies selected rows and channels to a new archive. Its default mode represents required ancestors as empty groups. Use `--mode standalone` to omit unselected ancestors and detach the new roots. The operation renumbers rows from zero within the new file. Run `export` to retain source row numbers and offsets.
 
-`profile` writes editable group and channel declarations. `reprofile` applies the sheet to an archive: `--mode measurement` requires every affected value to map exactly onto a word in the new profile with the same unit code. `--mode raw` keeps each raw word and changes how it is represented or interpreted. `convert` handles shared-scale SSW1 and per-channel-scale SSW2. Use `convert --scale N` to re-express calibration coefficients exactly when their new values fit.
+`profile` writes editable group and channel declarations. `reprofile` applies the sheet to an archive: `--mode measurement` requires every affected value to map exactly onto a word in the new profile with the same unit code. `--mode raw` keeps each raw word and changes how it is represented or interpreted. `convert` handles shared-scale SSW1 and per-channel-scale SSW2 and SSW3. Use `convert --scale N` to re-express calibration coefficients exactly when their new values fit.
+
+## Calibration integrity
+
+SSW1 and SSW2 cannot independently prove a group's scale declarations. In SSW1 the group-wide decimal places sit in the group header outside any checksum, and in SSW2 a channel's places, gain and bias share the group span with the body CRC that protects them. A rewrite that shifts the decimal scale to another legal value and recomputes the body CRC then passes every structural check while the same raw words gain a different magnitude.
+
+SSW3 keeps the SSW2 per-channel layout and adds an independent calibration seal per group. The seal is a domain-separated CRC-32 over every channel's identity and scale record, stored in the directory entry rather than the group span. The directory is itself covered by the file-header CRC, so the seal and the body CRC protect disjoint regions. When a group's declared scale no longer matches its seal — even if the new value is legal and the body CRC was refreshed — audit and export name the affected group in a `calibration` fault and isolate it from the result, while healthy independent groups are processed normally. Pack with `--version 3`, or upgrade an existing archive with `convert --version 3`, to obtain sealed groups. Legacy SSW1/SSW2 files remain readable under their original rules; audit marks their groups `calibration=unsealed` and emits a notice that group-level calibration lacks this protection.
 
 ## Input and failure behavior
 

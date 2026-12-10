@@ -8,7 +8,7 @@ pub fn encode_channel(channel: Channel, version: Version) -> [u8; CHANNEL_SIZE] 
     put(&mut bytes, 0, &channel.id.to_le_bytes());
     bytes[4] = channel.width.bytes();
     bytes[5] = u8::from(channel.signedness == Signedness::Signed);
-    if version == Version::V2 {
+    if version != Version::V1 {
         bytes[6] = channel.calibration.places();
     }
     put(&mut bytes, 8, &channel.calibration.gain().to_le_bytes());
@@ -38,7 +38,7 @@ pub fn decode_channel(
             require_zero(&bytes[6..7], Code::Scale, at + 6)?;
             shared_places
         }
-        Version::V2 => bytes[6],
+        Version::V2 | Version::V3 => bytes[6],
     };
     require_zero(&bytes[7..8], Code::Layout, at + 7)?;
     require_zero(&bytes[26..32], Code::Layout, at + 26)?;

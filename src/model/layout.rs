@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 pub enum Version {
     V1,
     V2,
+    V3,
 }
 
 impl Version {
@@ -12,7 +13,13 @@ impl Version {
         match self {
             Self::V1 => 1,
             Self::V2 => 2,
+            Self::V3 => 3,
         }
+    }
+
+    /// V3 carries an independent per-group calibration seal in the directory.
+    pub const fn sealed(self) -> bool {
+        matches!(self, Self::V3)
     }
 }
 
@@ -199,7 +206,7 @@ impl Layout {
     }
 
     pub fn check_version(&self, version: Version) -> Result<u8> {
-        if version == Version::V2 {
+        if version != Version::V1 {
             return Ok(0);
         }
         let first = self.channels[0].calibration.places();

@@ -49,7 +49,11 @@ impl Directory {
         let mut builder = DirectoryBuilder::default();
         for (position, piece) in raw.chunks_exact(ENTRY_SIZE).enumerate() {
             let offset = header.directory_start + (position * ENTRY_SIZE) as u64;
-            let entry = Entry::decode(piece.try_into().expect("directory record"), offset)?;
+            let entry = Entry::decode(
+                piece.try_into().expect("directory record"),
+                offset,
+                header.version,
+            )?;
             builder
                 .add(entry, limits.depth)
                 .map_err(|fault| fault.at(offset))?;

@@ -14,11 +14,19 @@ pub fn audit_json<R: Read + Seek>(
     let entries = archive.directory().select(scope)?;
     writeln!(
         output,
-        "{{\"kind\":\"archive\",\"version\":{},\"bytes\":{},\"selected\":{}}}",
+        "{{\"kind\":\"archive\",\"version\":{},\"bytes\":{},\"selected\":{},\"calibration\":\"{}\"}}",
         archive.version().number(),
         archive.file_size(),
         entries.len(),
+        if archive.version().sealed() { "sealed" } else { "unsealed" },
     )?;
+    if !archive.version().sealed() {
+        writeln!(
+            output,
+            "{{\"kind\":\"notice\",\"detail\":\"group scale declarations lack an independent calibration seal (dialect version {})\"}}",
+            archive.version().number()
+        )?;
+    }
     let mut summary = AuditSummary::default();
     for entry in entries {
         let path = archive
@@ -67,9 +75,10 @@ fn write_group(out: &mut impl Write, group: &VerifiedGroup, path: &[u32]) -> Res
         write!(out, "{part}")?;
     }
     writeln!(out,
-        "],\"order\":\"{}\",\"rows\":{},\"channels\":{},\"start\":{},\"end\":{end},\"first_row\":{},\"stride\":{},\"crc32\":\"{:08x}\"}}",
+        "],\"order\":\"{}\",\"rows\":{},\"channels\":{},\"start\":{},\"end\":{end},\"first_row\":{},\"stride\":{},\"crc32\":\"{:08x}\",\"calibration\":\"{}\"}}",
         entry.order.name(), entry.rows, entry.channels, entry.start, group.first_row,
-        group.specification.layout.stride(), entry.crc)?;
+        group.specification.layout.stride(), entry.crc,
+        if entry.seal != 0 { "sealed" } else { "unsealed" })?;
     Ok(())
 }
 

@@ -3,8 +3,8 @@ use super::row::{decode_columns, Cell, DecodedRow};
 use crate::index::Directory;
 use crate::model::{Code, Fault, Group, Layout, Limits, Meter, Result, Selection, Version, Word};
 use crate::wire::{
-    decode_channel, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, FILE_HEADER_SIZE,
-    GROUP_HEADER_SIZE,
+    decode_channel, CalibrationSeal, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE,
+    FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
 };
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -94,6 +94,16 @@ impl<R: Read + Seek> Archive<R> {
         header.check(entry, self.header.version)?;
         let mut checksum = Crc32::default();
         let layout = self.read_layout(entry, header, &mut checksum)?;
+        if self.header.version.sealed()
+            && !CalibrationSeal::verify(&layout, entry.seal)
+        {
+            return Err(Fault::new(
+                Code::Calibration,
+                "group calibration seal mismatch: scale declarations differ from the independent group seal",
+            )
+            .at(entry.start)
+            .in_group(entry.id));
+        }
         let first_row = header.row_start(entry.start);
         let end = entry.end().expect("trusted directory extent");
         self.check_payload(first_row, end, checksum, entry.crc)?;

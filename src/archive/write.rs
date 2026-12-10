@@ -1,8 +1,8 @@
 use crate::index::DirectoryBuilder;
 use crate::model::{Code, Fault, Group, Limits, Result, Version, Word};
 use crate::wire::{
-    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, ENTRY_SIZE,
-    FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
+    encode_channel, encode_word, CalibrationSeal, Crc32, Entry, FileHeader, GroupHeader,
+    CHANNEL_SIZE, ENTRY_SIZE, FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
 };
 use std::io::{Seek, SeekFrom, Write};
 
@@ -144,6 +144,11 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             .ok_or_else(|| Fault::new(Code::Conflict, "no group is open"))?;
         active.header.crc = active.checksum.finish();
         let length = active.header.known_size();
+        let seal = if self.version.sealed() {
+            CalibrationSeal::digest(&active.group.layout)
+        } else {
+            0
+        };
         let entry = Entry {
             id: active.group.id,
             parent: active.group.parent,
@@ -153,6 +158,7 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             channels: active.header.channels,
             order: active.group.order,
             crc: active.header.crc,
+            seal,
         };
         self.failed = true;
         self.directory.add(entry, self.limits.depth)?;

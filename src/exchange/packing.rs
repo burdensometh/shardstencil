@@ -177,9 +177,10 @@ pub fn pack(
             Some("") => {}
             Some("shardtext 1") => break Version::V1,
             Some("shardtext 2") => break Version::V2,
+            Some("shardtext 3") => break Version::V3,
             _ => {
                 return Err(
-                    Fault::new(Code::TextSyntax, "expected shardtext 1 or shardtext 2")
+                    Fault::new(Code::TextSyntax, "expected shardtext 1, shardtext 2 or shardtext 3")
                         .on_line(number),
                 )
             }

@@ -25,3 +25,15 @@ cmp "$tmp/modern.ssw" "$tmp/roundtrip.ssw"
 "$bin" profile "$tmp/child.ssw" "$tmp/profile.txt"
 "$bin" reprofile "$tmp/child.ssw" "$tmp/profile.txt" "$tmp/profiled.ssw"
 cmp "$tmp/child.ssw" "$tmp/profiled.ssw"
+
+# SSW3 adds an independent per-group calibration seal.
+"$bin" sample "$tmp/sealed.txt" --version 3
+"$bin" pack "$tmp/sealed.txt" "$tmp/sealed.ssw" --version 3
+"$bin" audit "$tmp/sealed.ssw" | grep -F 'calibration=sealed'
+"$bin" audit "$tmp/modern.ssw" | grep -F 'calibration=unsealed'
+"$bin" unpack "$tmp/sealed.ssw" "$tmp/sealed_rt.txt"
+"$bin" pack "$tmp/sealed_rt.txt" "$tmp/sealed_rt.ssw" --version 3
+cmp "$tmp/sealed.ssw" "$tmp/sealed_rt.ssw"
+"$bin" convert "$tmp/modern.ssw" "$tmp/upgraded.ssw" --version 3
+"$bin" compare "$tmp/modern.ssw" "$tmp/upgraded.ssw" | grep -F 'differences=0 rejected=0'
+"$bin" audit "$tmp/upgraded.ssw" | grep -F 'calibration=sealed'

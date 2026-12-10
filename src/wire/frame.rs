@@ -21,6 +21,7 @@ impl FileHeader {
         let magic = match self.version {
             Version::V1 => b"SSW1",
             Version::V2 => b"SSW2",
+            Version::V3 => b"SSW3",
         };
         put(&mut bytes, 0, magic);
         put(&mut bytes, 4, &self.count.to_le_bytes());
@@ -36,6 +37,7 @@ impl FileHeader {
         let version = match &bytes[..4] {
             b"SSW1" => Version::V1,
             b"SSW2" => Version::V2,
+            b"SSW3" => Version::V3,
             _ => return Err(Fault::new(Code::FileHeader, "unrecognized format signature").at(0)),
         };
         if Crc32::digest(&bytes[..32]) != u32_at(bytes, 32) {
@@ -63,6 +65,8 @@ pub struct Entry {
     pub channels: u16,
     pub order: Order,
     pub crc: u32,
+    /// SSW3 independent calibration seal; zero for the unsealed SSW1/SSW2 dialects.
+    pub seal: u32,
 }
 
 impl Entry {
@@ -76,12 +80,16 @@ impl Entry {
         put(&mut bytes, 28, &self.channels.to_le_bytes());
         bytes[30] = order_code(self.order);
         put(&mut bytes, 32, &self.crc.to_le_bytes());
+        put(&mut bytes, 36, &self.seal.to_le_bytes());
         bytes
     }
 
-    pub fn decode(bytes: &[u8; ENTRY_SIZE], at: u64) -> Result<Self> {
+    pub fn decode(bytes: &[u8; ENTRY_SIZE], at: u64, version: Version) -> Result<Self> {
         require_zero(&bytes[31..32], Code::Directory, at + 31)?;
-        require_zero(&bytes[36..40], Code::Directory, at + 36)?;
+        let seal = u32_at(bytes, 36);
+        if !version.sealed() {
+            require_zero(&bytes[36..40], Code::Directory, at + 36)?;
+        }
         Ok(Self {
             id: u32_at(bytes, 0),
             parent: parent_id(u32_at(bytes, 4)),
@@ -91,6 +99,7 @@ impl Entry {
             channels: u16_at(bytes, 28),
             order: word_order(bytes[30], Code::Directory, at + 30)?,
             crc: u32_at(bytes, 32),
+            seal,
         })
     }
 
@@ -171,7 +180,7 @@ impl GroupHeader {
         }
         let valid_scale = match version {
             Version::V1 => self.shared_places <= 18,
-            Version::V2 => self.shared_places == 0,
+            Version::V2 | Version::V3 => self.shared_places == 0,
         };
         if !valid_scale {
             return Err(fault(Code::Scale, "invalid group scale", 19));

@@ -1,12 +1,14 @@
 # ShardStencil archive format
 
-The SSW1 and SSW2 signatures identify two scale dialects. All metadata integers use little endian. Each group's fixed-width measurement words use its declared byte order. A group's row stride is the sum of its channel widths in descriptor order. Signed words use two's complement. Unit codes are opaque unsigned identifiers that downstream readers can match, including code zero.
+The SSW1, SSW2 and SSW3 signatures identify three scale dialects. All metadata integers use little endian. Each group's fixed-width measurement words use its declared byte order. A group's row stride is the sum of its channel widths in descriptor order. Signed words use two's complement. Unit codes are opaque unsigned identifiers that downstream readers can match, including code zero.
+
+SSW1 and SSW2 store no independent proof of a group's scale declarations: an SSW1 group's shared decimal places live in the group header outside every checksum, and although SSW2 channel descriptors are covered by the body CRC, that CRC and the declarations share the same group span, so a rewrite that recomputes the body CRC passes every structural check. SSW3 closes this gap with an independent per-group calibration seal held in the directory (see [Calibration seal](#calibration-seal)).
 
 ## File header (40 bytes)
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
-| 0 | 4 | ASCII SSW1 or SSW2 |
+| 0 | 4 | ASCII SSW1, SSW2 or SSW3 |
 | 4 | 4 | Count of group directory entries |
 | 8 | 8 | Absolute start of directory |
 | 16 | 8 | Directory bytes, exactly 40 times count |
@@ -30,7 +32,7 @@ Entries occupy the tail of the file. In directory order, group spans exactly cov
 | 30 | 1 | Byte order, 0 little or 1 big |
 | 31 | 1 | Zero |
 | 32 | 4 | CRC-32 of channel descriptors and all encoded rows |
-| 36 | 4 | Zero |
+| 36 | 4 | Calibration seal in SSW3; zero and required zero in SSW1/SSW2 |
 
 ## Group header (32 bytes)
 
@@ -42,7 +44,7 @@ Entries occupy the tail of the file. In directory order, group spans exactly cov
 | 12 | 4 | Number of rows, as in directory |
 | 16 | 2 | Number of channels, as in directory |
 | 18 | 1 | Byte order, as in directory |
-| 19 | 1 | Shared decimal places in SSW1, zero in SSW2 |
+| 19 | 1 | Shared decimal places in SSW1, zero in SSW2 and SSW3 |
 | 20 | 4 | Row stride in bytes |
 | 24 | 4 | Body CRC, as in directory |
 | 28 | 4 | Zero |
@@ -56,7 +58,7 @@ The channel table begins immediately after the group header. A row begins immedi
 | 0 | 4 | Positive channel ID, unique within the group |
 | 4 | 1 | Word size of 1, 2, 3, 4, 6 or 8 bytes |
 | 5 | 1 | Signedness, 0 unsigned or 1 signed |
-| 6 | 1 | Decimal places in SSW2, zero in SSW1 |
+| 6 | 1 | Decimal places in SSW2 and SSW3, zero in SSW1 |
 | 7 | 1 | Zero |
 | 8 | 8 | Signed, nonzero gain |
 | 16 | 8 | Signed bias |
@@ -64,6 +66,14 @@ The channel table begins immediately after the group header. A row begins immedi
 | 26 | 6 | Zero |
 
 Exact measurement is `(word × gain + bias) / 10^places`, with places from 0 through 18. With 64-bit raw words and signed 64-bit coefficients, the signed 128-bit numerator is exact. Measurement comparison uses normalized decimals and never passes through floating point.
+
+## Calibration seal
+
+SSW3 binds each group's scale declarations to an independent CRC-32 seal stored in the group's directory entry (offset 36). The directory bytes are covered by the directory CRC in the file header, while the body CRC at group offset 24 covers only the group span. The two checksums therefore protect disjoint byte regions: changing a channel's places, gain or bias and recomputing the body CRC leaves the directory seal stale, so the reader rejects the group even though every value stays inside its legal range and the body CRC matches.
+
+The seal is the reflected IEEE CRC-32 of the eight-byte domain prefix `SSW-CAL1` followed by one fixed 31-byte little-endian record per channel, in descriptor order. Each record holds the channel ID (4 bytes), word size (1), signedness (1), decimal places (1), a zero byte (1), gain (8, signed), bias (8, signed), unit code (2) and five zero bytes (5). The prefix keeps a seal from colliding with a body CRC over the same number. SSW1 and SSW2 leave the field at zero; readers accept those dialects under their original rules and report their group scale as `unsealed`.
+
+A failed seal raises a `calibration` fault attributed to the affected group. Audit and export report the group as rejected and isolate it from the result, while every independently healthy group is still processed. Strict operations such as `unpack`, `convert` and `reprofile` stop on the rejected group; `recover` omits it together with any descendant whose parent was omitted.
 
 ## Text formats
 
@@ -77,7 +87,7 @@ row -8388608 18446744073709551615
 end
 ```
 
-A `group` line gives ID, parent ID or `-`, and word order. Each `channel` gives ID, word type, gain, bias, places and unit. All channels precede `data`, followed by zero or more `row` commands and an `end`. Each row supplies a decimal integer for every descriptor in sequence. Version 1 requires each channel in a group to declare the same places. Whitespace and full-line or trailing `#` comments are accepted. Text source order determines directory order.
+A `group` line gives ID, parent ID or `-`, and word order. Each `channel` gives ID, word type, gain, bias, places and unit. All channels precede `data`, followed by zero or more `row` commands and an `end`. Each row supplies a decimal integer for every descriptor in sequence. The `shardtext 1`, `shardtext 2` and `shardtext 3` headers select SSW1, SSW2 and SSW3 respectively; versions 2 and 3 share the per-channel scale grammar and differ only in that packing version 3 computes and stores a calibration seal per group. Version 1 requires each channel in a group to declare the same places. Whitespace and full-line or trailing `#` comments are accepted. Text source order determines directory order.
 
 A profile starts with `shardprofile 1`. Each following optional edit is `group ID ORDER` or `channel GROUP_ID CHANNEL_ID WORD_TYPE GAIN BIAS PLACES UNIT`. A profile may omit any group or channel. All names in a profile must resolve in the source file. Exact reprofile rejects an altered unit code or an inexact mapping to the target scale, including half-grid values.
 
