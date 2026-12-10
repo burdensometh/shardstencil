@@ -81,4 +81,33 @@ A `group` line gives ID, parent ID or `-`, and word order. Each `channel` gives 
 
 A profile starts with `shardprofile 1`. Each following optional edit is `group ID ORDER` or `channel GROUP_ID CHANNEL_ID WORD_TYPE GAIN BIAS PLACES UNIT`. A profile may omit any group or channel. All names in a profile must resolve in the source file. Exact reprofile rejects an altered unit code or an inexact mapping to the target scale, including half-grid values.
 
-Limits are applied before allocations based on disk declarations. Defaults are 1 GiB file, 32 MiB per group, 16,384 directory entries, 256 channels per group, 4,000,000 rows per group, depth 32 below root, 2 GiB total physical read work, 64 KiB pages, and 32 KiB per source text line. CLI overrides tighten these ceilings.
+## Boundary list format (`shardboundaries 1`)
+
+A boundary list is a line-oriented sidecar saved from a readable archive with the `boundaries` command. It is the explicit recovery map used when the archive directory is unreadable; ordinary reads never consult it. Whitespace and `#` comments follow the same rules as text formats.
+
+```text
+shardboundaries 1
+archive 2 667 4
+group 30 - 40 176 4 3 le 2f8d0f2e 8317e714c640b00d
+group 12 30 216 160 2 3 be 4a9c5e0b f185d17b514e9231
+```
+
+The first line is exactly `shardboundaries 1`. The optional `archive VERSION FILE_BYTES GROUP_COUNT` line records the SSW dialect (`1`/`2`), source size and entry count; the dialect may also be recovered from the intact file header. Each `group` line gives, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `ID` | Positive group id (must be unique in the list) |
+| `PARENT` | Parent id, or `-` (also `0`) for a root |
+| `START` | Absolute byte offset of the group header |
+| `LENGTH` | Group byte length (`START..START+LENGTH`, half-open) |
+| `ROWS` | Declared row count |
+| `CHANNELS` | Declared channel count |
+| `ORDER` | `le` or `be` word order |
+| `CRC` | Body CRC-32 (8 hex digits), as in the directory entry and group header |
+| `DIGEST` | Optional FNV-1a 64 digest (16 hex digits) of the complete `LENGTH`-byte extent |
+
+Verification of a record is independent and all checks must pass for adoption: the interval is in file range and does not overlap another listed interval; the physical `GRP!` header decodes and agrees with every list field; the scale is valid for the dialect; the header geometry equals `LENGTH` and the stride matches the decoded channel widths; all channel descriptors decode with unique ids; the reflected CRC-32 over descriptors and rows equals both the embedded header CRC and the list CRC; and, when present, the FNV-1a digest of the physical extent equals the recorded digest. Any failed check rejects only that entry with a stable reason slug (`span-conflict-overlap`, `duplicate-group-id`, `span-out-of-file`, `header-field-mismatch`, `channel-table`, `body-crc`, `archive-binding-digest`, ...). Lists from archives with identical layout but different measurement bytes fail the CRC/digest binding for every value-bearing group.
+
+## Limits
+
+Limits are applied before allocations based on disk declarations. Defaults are 1 GiB file, 32 MiB per group, 16,384 directory entries, 256 channels per group, 4,000,000 rows per group, depth 32 below root, 2 GiB total physical read work, 64 KiB pages, and 32 KiB per source text line. CLI overrides tighten these ceilings. Boundary list group records are counted against the same `--groups` ceiling and list lines against `--line-bytes`.

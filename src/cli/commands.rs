@@ -1,12 +1,14 @@
 use super::args::{Operation, Request};
 use super::{help, output};
 use crate::archive::{Archive, AtomicFile};
+use crate::boundary::{BoundaryList, BoundaryScan};
 use crate::exchange;
 use crate::model::{Code, Fault, Result};
-use crate::report::{self, Health, Issue};
+use crate::report::{self, BoundaryReportFormat, Health, Issue};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufReader, Write};
+use std::path::Path;
 
 const OK: u8 = 0;
 const USAGE: u8 = 2;
@@ -33,6 +35,26 @@ fn issues(output: &mut impl Write, rejected: &[Issue]) -> Result<()> {
         issue.line(&mut *output)?;
     }
     Ok(())
+}
+
+/// Load a boundary list and scan an archive through the directory-free path.
+fn open_boundary_scan(
+    archive: &Path,
+    list_path: &Path,
+    limits: crate::model::Limits,
+) -> Result<(BoundaryList, BoundaryScan<File>, crate::boundary::BoundaryScanResult)> {
+    let list = BoundaryList::load(list_path, limits)?;
+    let mut scan = BoundaryScan::open(archive, limits)?;
+    let result = scan.scan(&list)?;
+    Ok((list, scan, result))
+}
+
+fn boundary_exit(report: report::BoundaryReportSummary, extra_rejected: usize) -> u8 {
+    if report.health() == Health::Clean && extra_rejected == 0 {
+        OK
+    } else {
+        REJECTED
+    }
 }
 
 pub(super) fn dispatch(
@@ -94,7 +116,32 @@ pub(super) fn dispatch(
             scope,
             layout,
             json,
+            boundaries,
         } => {
+            if let Some(list_path) = boundaries {
+                let (list, scan, result) =
+                    open_boundary_scan(&input, &list_path, limits)?;
+                let format = if json {
+                    BoundaryReportFormat::Jsonl
+                } else {
+                    BoundaryReportFormat::Text
+                };
+                let summary = report::write_boundary_report(
+                    &scan,
+                    &result,
+                    &list,
+                    &list.source.clone().unwrap_or_else(|| list_path.display().to_string()),
+                    &input.display().to_string(),
+                    format,
+                    scope,
+                    layout,
+                    stdout,
+                )?;
+                if meter {
+                    output::meter("archive", stderr, scan.meter())?;
+                }
+                return Ok(boundary_exit(summary, 0));
+            }
             let mut archive = Archive::open(input, limits)?;
             let summary = if json {
                 report::audit_json(&mut archive, scope, stdout, layout)?
@@ -113,7 +160,29 @@ pub(super) fn dispatch(
             format,
             display,
             predicate,
+            boundaries,
         } => {
+            if let Some(list_path) = boundaries {
+                let (list, mut scan, result) =
+                    open_boundary_scan(&input, &list_path, limits)?;
+                let result = output::destination(path.as_deref(), stdout, |out| {
+                    report::export_boundaries(
+                        &mut scan,
+                        &result,
+                        &list,
+                        &selection,
+                        out,
+                        format,
+                        display,
+                        predicate,
+                    )
+                })?;
+                issues(stderr, &result.rejected)?;
+                if meter {
+                    output::meter("archive", stderr, scan.meter())?;
+                }
+                return Ok(status(result.health()));
+            }
             let mut archive = Archive::open(input, limits)?;
             let result = output::destination(path.as_deref(), stdout, |out| {
                 report::export_where(&mut archive, &selection, out, format, display, predicate)
@@ -163,7 +232,24 @@ pub(super) fn dispatch(
             input,
             location,
             detail,
+            boundaries,
         } => {
+            if let Some(list_path) = boundaries {
+                let (list, mut scan, result) =
+                    open_boundary_scan(&input, &list_path, limits)?;
+                report::describe_boundary_word(
+                    &mut scan,
+                    &result,
+                    &list,
+                    location,
+                    detail,
+                    stdout,
+                )?;
+                if meter {
+                    output::meter("archive", stderr, scan.meter())?;
+                }
+                return Ok(OK);
+            }
             let mut archive = Archive::open(input, limits)?;
             report::describe_word(&mut archive, location, stdout, detail)?;
             if meter {
@@ -207,7 +293,41 @@ pub(super) fn dispatch(
         Operation::Recover {
             input,
             output: path,
+            boundaries,
         } => {
+            if let Some(list_path) = boundaries {
+                let (list, mut scan, result) =
+                    open_boundary_scan(&input, &list_path, limits)?;
+                let report_summary = report::write_boundary_report(
+                    &scan,
+                    &result,
+                    &list,
+                    &list.source.clone().unwrap_or_else(|| list_path.display().to_string()),
+                    &input.display().to_string(),
+                    BoundaryReportFormat::Text,
+                    crate::model::Scope::All,
+                    false,
+                    stdout,
+                )?;
+                let mut file = AtomicFile::create(&path)?;
+                let recovered = report::recover_boundaries(&mut scan, &result, file.file(), limits)?;
+                file.publish()?;
+                issues(stderr, &recovered.skipped)?;
+                writeln!(
+                    stderr,
+                    "boundary-recovered groups={} rows={} detached-notices={} listed={} adopted={} rejected={}",
+                    recovered.converted.groups,
+                    recovered.converted.rows,
+                    recovered.skipped.len(),
+                    result.listed_count(),
+                    result.adopted_count(),
+                    result.rejected_count() + result.parse_issues.len(),
+                )?;
+                if meter {
+                    output::meter("archive", stderr, scan.meter())?;
+                }
+                return Ok(boundary_exit(report_summary, recovered.skipped.len()));
+            }
             let mut archive = Archive::open(input, limits)?;
             let mut file = AtomicFile::create(path)?;
             let result = report::recover(&mut archive, file.file(), limits)?;
@@ -224,6 +344,101 @@ pub(super) fn dispatch(
                 output::meter("archive", stderr, archive.meter())?;
             }
             status(result.health())
+        }
+        Operation::Boundaries { input, output: path } => {
+            let mut archive = Archive::open(input, limits)?;
+            let list = BoundaryList::from_archive(&mut archive)?;
+            let group_count = list.entries.len();
+            output::destination(path.as_deref(), stdout, |out| list.write(out))?;
+            writeln!(
+                stderr,
+                "boundaries saved groups={} bytes={} format=shardboundaries-1",
+                group_count,
+                archive.file_size(),
+            )?;
+            if meter {
+                output::meter("archive", stderr, archive.meter())?;
+            }
+            OK
+        }
+        Operation::BoundaryVerify {
+            input,
+            list: list_path,
+            report: report_path,
+            format,
+            layout,
+            export: export_path,
+            export_format,
+            recover: recover_path,
+            selection,
+            predicate,
+            display,
+        } => {
+            let (list, mut scan, result) =
+                open_boundary_scan(&input, &list_path, limits)?;
+            let list_label = list
+                .source
+                .clone()
+                .unwrap_or_else(|| list_path.display().to_string());
+            let report_summary = output::destination(report_path.as_deref(), stdout, |out| {
+                report::write_boundary_report(
+                    &scan,
+                    &result,
+                    &list,
+                    &list_label,
+                    &input.display().to_string(),
+                    format,
+                    // The verification report covers the whole list; selection
+                    // only narrows the optional word export below.
+                    crate::model::Scope::All,
+                    layout,
+                    out,
+                )
+            })?;
+            let mut extra_rejected = 0usize;
+            if let Some(export_path) = export_path {
+                let export_result = output::destination(Some(&export_path), stdout, |out| {
+                    report::export_boundaries(
+                        &mut scan,
+                        &result,
+                        &list,
+                        &selection,
+                        out,
+                        export_format,
+                        display,
+                        predicate,
+                    )
+                })?;
+                issues(stderr, &export_result.rejected)?;
+                extra_rejected += export_result.rejected.len();
+                writeln!(
+                    stderr,
+                    "boundary-export groups={} words={} rows={} rejected={}",
+                    export_result.confirmed_groups,
+                    export_result.emitted_words,
+                    export_result.emitted_rows,
+                    export_result.rejected.len(),
+                )?;
+            }
+            if let Some(recover_path) = recover_path {
+                let mut file = AtomicFile::create(&recover_path)?;
+                let recovered =
+                    report::recover_boundaries(&mut scan, &result, file.file(), limits)?;
+                file.publish()?;
+                issues(stderr, &recovered.skipped)?;
+                extra_rejected += recovered.skipped.len();
+                writeln!(
+                    stderr,
+                    "boundary-recovered groups={} rows={} detached-notices={}",
+                    recovered.converted.groups,
+                    recovered.converted.rows,
+                    recovered.skipped.len(),
+                )?;
+            }
+            if meter {
+                output::meter("archive", stderr, scan.meter())?;
+            }
+            boundary_exit(report_summary, extra_rejected)
         }
         Operation::Profile {
             input,

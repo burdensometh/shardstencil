@@ -1,12 +1,12 @@
 use crate::model::{Code, Fault, Limits, Meter, Result};
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 
-pub(super) struct Input<R> {
+pub struct Input<R> {
     reader: R,
     pos: u64,
     len: u64,
-    pub(super) limits: Limits,
-    pub(super) meter: Meter,
+    pub(crate) limits: Limits,
+    pub(crate) meter: Meter,
 }
 
 impl<R: Read + Seek> Input<R> {
@@ -28,6 +28,19 @@ impl<R: Read + Seek> Input<R> {
 
     pub const fn len(&self) -> u64 {
         self.len
+    }
+
+    pub const fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    pub const fn meter(&self) -> Meter {
+        self.meter
+    }
+
+    pub fn note_decoded(&mut self, rows: u64, words: u64) {
+        self.meter.rows_decoded += rows;
+        self.meter.words_decoded += words;
     }
 
     pub fn read_at(&mut self, start: u64, output: &mut [u8]) -> Result<()> {

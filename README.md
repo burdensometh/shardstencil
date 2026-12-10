@@ -28,6 +28,36 @@ shardstencil compare demo.ssw copy.ssw --mode representation
 
 `profile` writes editable group and channel declarations. `reprofile` applies the sheet to an archive: `--mode measurement` requires every affected value to map exactly onto a word in the new profile with the same unit code. `--mode raw` keeps each raw word and changes how it is represented or interpreted. `convert` handles shared-scale SSW1 and per-channel-scale SSW2. Use `convert --scale N` to re-express calibration coefficients exactly when their new values fit.
 
+## Boundary lists and directory-damaged recovery
+
+When an archive's tail directory cannot be read, a `shardboundaries 1` group boundary list saved separately from the same archive can be used **explicitly** as the recovery map. Save one from a readable archive with:
+
+```sh
+shardstencil boundaries good.ssw boundaries.txt
+```
+
+Each `group` record carries the group id, parent, absolute span (`start length`), row/channel counts, byte order, the native body CRC-32 and an FNV-1a 64 digest of the complete physical extent. The list is a claim, not trust: `verify-boundaries` re-checks every record against the bytes at its declared position — `GRP!` header and field agreement, scale rules, channel table and stride, the CRC-32 over descriptors and rows, and the span digest.
+
+```sh
+# Verify every listed group; rich JSONL decision report on stdout.
+shardstencil verify-boundaries damaged.ssw --boundaries boundaries.txt --format jsonl \
+    --layout --report verify.jsonl --export words.jsonl --export-format jsonl \
+    --recover salvaged.ssw
+```
+
+The same `--boundaries LIST` option is accepted by `audit`, `export`, `recover` and `locate`; without it every command follows the original trusted-directory rules unchanged. `verify-boundaries` is also available under the aliases `repair`, `salvage`, `boundary-verify` and `verify_boundaries`; `boundaries` has the aliases `boundary-list` and `manifest`.
+
+Safety and retention rules:
+
+- **Archive binding.** The per-group CRC-32 and full-span FNV digests are value-sensitive. A list from archive A is never accepted against archive B that shares the layout but holds different measurements: every measurement-bearing entry fails its binding check. A zero-row group whose bytes happen to be identical is still only adopted after its own independent checks pass.
+- **Span conflicts.** Duplicate group ids, out-of-file or overflowing spans, and overlapping intervals reject every entry involved. A declared span that disagrees with the geometry encoded in its group header is rejected as well.
+- **Insufficient basis.** A bad signature, mismatched header fields, invalid channel table, failed body CRC or digest mismatch rejects that entry alone; all other independently confirmable groups are retained. Malformed list lines are reported as list issues and never name a confirmed group.
+- **Delivery preserves physical positions and basis.** Boundary `export` records keep the original absolute `offset` (and JSONL adds `end`); boundary JSONL word records and every report event carry the adopted `basis` (list line, span, both CRCs, observed/recorded digest, binding verdict and the check list). `locate --boundaries --detail` reports the raw bytes and calibration at the original position.
+- **Recovery output.** `--recover`/`recover --boundaries` write a standard SSW archive from the confirmed raw words in list order. A confirmed child whose parent was not confirmed is written as a detached root (a notice is emitted) rather than dropped. When every listed group confirms, the repacked archive is byte-identical to the source archive.
+- Exit `0` means every listed record and line is cleanly confirmed; any rejected entry or list issue publishes the report/result and exits `3`, matching the existing partial-result convention.
+
+`scripts/boundary_demo.sh target/debug/shardstencil` runs the full scenario (healthy archive, damaged directory, cross-use twin, overlapping list) and checks the key outcomes.
+
 ## Input and failure behavior
 
 Select groups by exact ID or by an entire subtree. A row interval is zero-based and half-open within each selected group. The default numeric display is exact. Requested fewer decimal places use nearest-even rounding for both signs. JSONL stores raw words and values as strings so a consumer can retain their precision. Use `--min`, `--max` and `--unit` to filter exact measurements before rendering. The lower bound is inclusive and the upper bound is exclusive. Use `--require-channels` to diagnose groups missing any selected channel. Compare can restrict the comparison to one group or to each archive’s view of a subtree. `locate --detail` includes the physical bytes and calibration calculation. `audit --format jsonl` writes group, channel and summary events.

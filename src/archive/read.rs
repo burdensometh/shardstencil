@@ -69,6 +69,12 @@ impl<R: Read + Seek> Archive<R> {
         &self.directory
     }
 
+    /// Direct metered access to the physical reader, used by sidecar tools
+    /// that hash or copy group extents without going through the directory.
+    pub fn physical_input(&mut self) -> &mut Input<R> {
+        &mut self.input
+    }
+
     pub fn group(&mut self, id: u32) -> Result<GroupReader<'_, R>> {
         let entry = self
             .directory

@@ -21,7 +21,7 @@ pub struct DecodedRow {
     pub cells: Vec<Cell>,
 }
 
-pub(super) fn decode_columns(
+pub(crate) fn decode_columns(
     group: &Group,
     columns: &[usize],
     bytes: &[u8],

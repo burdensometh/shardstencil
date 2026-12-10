@@ -3,7 +3,7 @@ use crate::exchange::{ProfileMode, Sample};
 use crate::model::{
     Bound, Code, Fault, Limits, MeasurementRange, Result, RowRange, Scope, Selection, Version,
 };
-use crate::report::{CompareMode, ExportFormat, LocationRequest, SliceMode};
+use crate::report::{BoundaryReportFormat, CompareMode, ExportFormat, LocationRequest, SliceMode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -30,6 +30,7 @@ pub(super) enum Operation {
         scope: Scope,
         layout: bool,
         json: bool,
+        boundaries: Option<PathBuf>,
     },
     Export {
         input: PathBuf,
@@ -38,6 +39,7 @@ pub(super) enum Operation {
         format: ExportFormat,
         display: Option<u8>,
         predicate: MeasurementRange,
+        boundaries: Option<PathBuf>,
     },
     Statistics {
         input: PathBuf,
@@ -48,6 +50,7 @@ pub(super) enum Operation {
         input: PathBuf,
         location: LocationRequest,
         detail: bool,
+        boundaries: Option<PathBuf>,
     },
     Compare {
         left: PathBuf,
@@ -59,6 +62,24 @@ pub(super) enum Operation {
     Recover {
         input: PathBuf,
         output: PathBuf,
+        boundaries: Option<PathBuf>,
+    },
+    Boundaries {
+        input: PathBuf,
+        output: Option<PathBuf>,
+    },
+    BoundaryVerify {
+        input: PathBuf,
+        list: PathBuf,
+        report: Option<PathBuf>,
+        format: BoundaryReportFormat,
+        layout: bool,
+        export: Option<PathBuf>,
+        export_format: ExportFormat,
+        recover: Option<PathBuf>,
+        selection: Selection,
+        predicate: MeasurementRange,
+        display: Option<u8>,
     },
     Convert {
         input: PathBuf,
@@ -102,7 +123,10 @@ fn kind(token: &str) -> Option<Kind> {
         "file-bytes" | "group-bytes" | "groups" | "max-channels" | "max-rows" | "depth"
         | "work-bytes" | "page-bytes" | "line-bytes" | "group" | "tree" | "rows" | "channels"
         | "format" | "display" | "version" | "extra-rows" | "row" | "channel" | "mode"
-        | "report-limit" | "scale" | "min" | "max" | "unit" => Some(Kind::Value),
+        | "report-limit" | "scale" | "min" | "max" | "unit" | "boundaries" | "boundary-list"
+        | "manifest" | "report" | "export" | "export-format" | "recover" | "recover-out" => {
+            Some(Kind::Value)
+        }
         _ => None,
     }
 }
@@ -258,6 +282,16 @@ impl Arguments {
         }
     }
 
+    /// The explicit group-boundary list path, accepted under the primary
+    /// `--boundaries` name and two aliases.
+    fn boundary_list(&mut self) -> Result<Option<PathBuf>> {
+        Ok(self
+            .take("boundaries")?
+            .or(self.take("boundary-list")?)
+            .or(self.take("manifest")?)
+            .map(PathBuf::from))
+    }
+
     fn output_format(&mut self) -> Result<ExportFormat> {
         match self.take("format")?.as_deref() {
             None | Some("csv") => Ok(ExportFormat::Csv),
@@ -409,6 +443,7 @@ impl Request {
                 scope: options.scope()?,
                 layout: options.flags.remove("layout"),
                 json: options.audit_json()?,
+                boundaries: options.boundary_list()?,
             },
             "export" => {
                 let (input, output) = options.maybe_pair()?;
@@ -419,6 +454,7 @@ impl Request {
                     format: options.output_format()?,
                     display: options.digit_places("display")?,
                     predicate: options.measurement_range()?,
+                    boundaries: options.boundary_list()?,
                 }
             }
             "stats" => Operation::Statistics {
@@ -434,6 +470,7 @@ impl Request {
                     row: options.required_number("row")?,
                     channel: options.required_number("channel")?,
                 },
+                boundaries: options.boundary_list()?,
             },
             "compare" => {
                 let (left, right) = options.pair()?;
@@ -456,6 +493,45 @@ impl Request {
                 Operation::Recover {
                     input,
                     output: required_file(output)?,
+                    boundaries: options.boundary_list()?,
+                }
+            }
+            "boundaries" | "boundary-list" | "manifest" => {
+                let mut paths = options.paths(1, 2)?;
+                let input = paths.next().expect("validated arity");
+                let output = optional_file(paths.next());
+                Operation::Boundaries { input, output }
+            }
+            "verify-boundaries" | "verify_boundaries" | "boundary-verify"
+            | "verify-boundary" | "repair" | "salvage" => {
+                let list = options
+                    .boundary_list()?
+                    .ok_or_else(|| usage("verify-boundaries requires --boundaries LIST"))?;
+                let format = match options.take("format")?.as_deref() {
+                    None | Some("text") => BoundaryReportFormat::Text,
+                    Some("jsonl") => BoundaryReportFormat::Jsonl,
+                    _ => return Err(usage("--format must be text or jsonl")),
+                };
+                let export_format = match options.take("export-format")?.as_deref() {
+                    None | Some("jsonl") => ExportFormat::JsonLines,
+                    Some("csv") => ExportFormat::Csv,
+                    _ => return Err(usage("--export-format must be csv or jsonl")),
+                };
+                Operation::BoundaryVerify {
+                    input: options.one()?,
+                    list,
+                    report: options.take("report")?.map(PathBuf::from),
+                    format,
+                    layout: options.flags.remove("layout"),
+                    export: options.take("export")?.map(PathBuf::from),
+                    export_format,
+                    recover: options
+                        .take("recover-out")?
+                        .or(options.take("recover")?)
+                        .map(PathBuf::from),
+                    selection: options.selection()?,
+                    predicate: options.measurement_range()?,
+                    display: options.digit_places("display")?,
                 }
             }
             "convert" => {

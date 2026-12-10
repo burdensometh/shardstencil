@@ -2,7 +2,7 @@ use crate::model::{Code, Fault, Result};
 use std::io::BufRead;
 use std::str::FromStr;
 
-pub(super) struct Lines<R> {
+pub(crate) struct Lines<R> {
     reader: R,
     buffer: Vec<u8>,
     maximum: usize,
@@ -71,24 +71,24 @@ impl<R: BufRead> Lines<R> {
     }
 }
 
-pub(super) struct Tokens<'a> {
+pub(crate) struct Tokens<'a> {
     rest: std::str::SplitAsciiWhitespace<'a>,
 }
 
 impl<'a> Tokens<'a> {
-    pub fn new(line: &'a str) -> Self {
+    pub(crate) fn new(line: &'a str) -> Self {
         Self {
             rest: line.split_ascii_whitespace(),
         }
     }
 
-    pub fn token(&mut self, label: &str) -> Result<&'a str> {
+    pub(crate) fn token(&mut self, label: &str) -> Result<&'a str> {
         self.rest
             .next()
             .ok_or_else(|| Fault::new(Code::TextSyntax, format!("missing {label}")))
     }
 
-    pub fn number<T>(&mut self, label: &str) -> Result<T>
+    pub(crate) fn number<T>(&mut self, label: &str) -> Result<T>
     where
         T: FromStr,
     {
@@ -98,7 +98,7 @@ impl<'a> Tokens<'a> {
             .map_err(|_| Fault::new(Code::TextSyntax, format!("invalid {label}: {value}")))
     }
 
-    pub fn finish(mut self) -> Result<()> {
+    pub(crate) fn finish(mut self) -> Result<()> {
         if let Some(extra) = self.rest.next() {
             return Err(Fault::new(
                 Code::TextSyntax,

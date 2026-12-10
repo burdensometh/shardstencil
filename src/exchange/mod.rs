@@ -1,4 +1,4 @@
-mod lexer;
+pub(crate) mod lexer;
 mod packing;
 mod profile;
 mod sample;
