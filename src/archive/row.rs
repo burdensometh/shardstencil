@@ -12,6 +12,12 @@ impl Cell {
     pub fn exact(self) -> Decimal {
         self.channel.calibration.apply(self.raw)
     }
+
+    /// True when this word is the channel's declared failure code, so the
+    /// calibrated value must not be treated as a measurement.
+    pub fn invalid(self) -> bool {
+        self.channel.invalid(self.raw)
+    }
 }
 
 #[derive(Debug)]

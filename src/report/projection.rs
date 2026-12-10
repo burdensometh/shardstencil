@@ -48,12 +48,23 @@ impl<W: Write> ColumnWriter<W> {
     fn row(&mut self, row: &DecodedRow, predicate: MeasurementRange) -> Result<usize> {
         let mut emitted = 0;
         for &cell in &row.cells {
-            if predicate.matches(cell.exact(), cell.channel.unit) {
-                self.cell(row.group, row.row, cell)?;
-                emitted += 1;
+            if !self.admits(cell, predicate) {
+                continue;
             }
+            self.cell(row.group, row.row, cell)?;
+            emitted += 1;
         }
         Ok(emitted)
+    }
+
+    /// A failed measurement is never a value: numeric bounds exclude it. It
+    /// stays selectable by unit alone and is then delivered with its raw bytes.
+    fn admits(&self, cell: Cell, predicate: MeasurementRange) -> bool {
+        if cell.invalid() {
+            predicate.matches_unit(cell.channel.unit) && !predicate.has_numeric_bounds()
+        } else {
+            predicate.matches(cell.exact(), cell.channel.unit)
+        }
     }
 
     fn cell(&mut self, group: u32, row: u32, cell: Cell) -> Result<()> {
@@ -61,7 +72,12 @@ impl<W: Write> ColumnWriter<W> {
         let unit = cell.channel.unit;
         let raw = cell.raw.value();
         let offset = cell.offset;
-        let value = cell.exact().render(self.places)?;
+        let invalid = cell.invalid();
+        let value = if invalid {
+            "invalid".to_owned()
+        } else {
+            cell.exact().render(self.places)?
+        };
         match self.format {
             ExportFormat::Csv => writeln!(
                 self.output,
@@ -69,7 +85,7 @@ impl<W: Write> ColumnWriter<W> {
             )?,
             ExportFormat::JsonLines => {
                 // Exact values are strings so a JSON consumer cannot round them to binary floats.
-                writeln!(self.output, "{{\"group\":{group},\"row\":{row},\"channel\":{id},\"offset\":{offset},\"raw\":\"{raw}\",\"value\":\"{value}\",\"unit\":{unit}}}")?;
+                writeln!(self.output, "{{\"group\":{group},\"row\":{row},\"channel\":{id},\"offset\":{offset},\"raw\":\"{raw}\",\"value\":\"{value}\",\"unit\":{unit},\"invalid\":{invalid}}}")?;
             }
         }
         Ok(())

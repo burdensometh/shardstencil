@@ -50,7 +50,7 @@ pub fn reprofile<R: Read + Seek>(
             let mut words = Vec::with_capacity(decoded.cells.len());
             for (column, cell) in decoded.cells.into_iter().enumerate() {
                 let recoded = profile
-                    .word(column, cell.raw)
+                    .word_at(column, cell.raw, Some(cell.offset))
                     .map_err(|fault| fault.at(cell.offset))?;
                 summary.recoded_words += u64::from(recoded != cell.raw);
                 words.push(recoded);

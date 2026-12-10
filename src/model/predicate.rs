@@ -41,6 +41,12 @@ impl MeasurementRange {
     }
 
     pub fn matches(self, value: Decimal, unit: u16) -> bool {
+        self.matches_measurement(value, unit)
+    }
+
+    /// A blank failure measurement is never a measurement, so any numeric
+    /// bound excludes it while a unit-only filter still admits it for display.
+    pub fn matches_measurement(self, value: Decimal, unit: u16) -> bool {
         if !self.matches_unit(unit) {
             return false;
         }
@@ -51,6 +57,10 @@ impl MeasurementRange {
             .upper
             .is_none_or(|bound| bound.permits(value.cmp(&bound.value()), Ordering::Less));
         above && below
+    }
+
+    pub const fn has_numeric_bounds(self) -> bool {
+        self.lower.is_some() || self.upper.is_some()
     }
 
     pub fn matches_unit(self, unit: u16) -> bool {

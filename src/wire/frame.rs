@@ -1,5 +1,5 @@
 use super::bytes::{order_code, parent_id, put, require_zero, u16_at, u32_at, u64_at, word_order};
-use super::{Crc32, CHANNEL_SIZE};
+use super::{channel_size, Crc32};
 use crate::model::{Code, Fault, Order, Result, Version};
 
 pub const FILE_HEADER_SIZE: usize = 40;
@@ -109,6 +109,10 @@ pub struct GroupHeader {
     pub shared_places: u8,
     pub stride: u32,
     pub crc: u32,
+    /// Byte 28 is one when channel descriptors carry reserved failure codes,
+    /// extending each descriptor by `CHANNEL_RESERVED_SIZE` bytes. Legacy
+    /// archives leave it zero and use the base descriptor layout.
+    pub extended: bool,
 }
 
 impl GroupHeader {
@@ -123,6 +127,7 @@ impl GroupHeader {
         bytes[19] = self.shared_places;
         put(&mut bytes, 20, &self.stride.to_le_bytes());
         put(&mut bytes, 24, &self.crc.to_le_bytes());
+        bytes[28] = u8::from(self.extended);
         bytes
     }
 
@@ -130,7 +135,18 @@ impl GroupHeader {
         if &bytes[..4] != b"GRP!" {
             return Err(Fault::new(Code::GroupHeader, "invalid group signature").at(start));
         }
-        require_zero(&bytes[28..32], Code::GroupHeader, start + 28)?;
+        let extended = match bytes[28] {
+            0 => false,
+            1 => true,
+            _ => {
+                return Err(Fault::new(
+                    Code::GroupHeader,
+                    "invalid reserved-code layout flag",
+                )
+                .at(start + 28))
+            }
+        };
+        require_zero(&bytes[29..32], Code::GroupHeader, start + 29)?;
         Ok(Self {
             id: u32_at(bytes, 4),
             parent: parent_id(u32_at(bytes, 8)),
@@ -140,15 +156,22 @@ impl GroupHeader {
             shared_places: bytes[19],
             stride: u32_at(bytes, 20),
             crc: u32_at(bytes, 24),
+            extended,
         })
     }
 
     pub fn row_start(self, group_start: u64) -> u64 {
-        group_start + GROUP_HEADER_SIZE as u64 + u64::from(self.channels) * CHANNEL_SIZE as u64
+        group_start
+            + GROUP_HEADER_SIZE as u64
+            + u64::from(self.channels) * self.channel_size() as u64
     }
 
     pub fn known_size(self) -> u64 {
         self.row_start(0) + u64::from(self.rows) * u64::from(self.stride)
+    }
+
+    pub const fn channel_size(self) -> usize {
+        channel_size(self.extended)
     }
 
     pub fn check(self, entry: Entry, version: Version) -> Result<()> {

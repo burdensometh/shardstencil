@@ -19,6 +19,7 @@ impl StatisticsSummary {
 struct Accumulator {
     channel: Channel,
     count: u64,
+    invalid: u64,
     min: Option<(Cell, u32)>,
     max: Option<(Cell, u32)>,
     zero: u64,
@@ -31,6 +32,7 @@ impl Accumulator {
         Self {
             channel,
             count: 0,
+            invalid: 0,
             min: None,
             max: None,
             zero: 0,
@@ -66,8 +68,8 @@ impl Accumulator {
     fn write(self, mut output: impl Write, group: u32) -> Result<()> {
         write!(
             output,
-            "group={group} channel={} unit={} count={} zero={} changed={}",
-            self.channel.id, self.channel.unit, self.count, self.zero, self.changed
+            "group={group} channel={} unit={} count={} invalid={} zero={} changed={}",
+            self.channel.id, self.channel.unit, self.count, self.invalid, self.zero, self.changed
         )?;
         if let (Some((min, min_row)), Some((max, max_row))) = (self.min, self.max) {
             write!(
@@ -126,6 +128,16 @@ pub fn statistics_where<R: Read + Seek>(
             let decoded = group.row(row, &columns)?;
             result.visited_rows += 1;
             for (accumulator, cell) in stats.iter_mut().zip(decoded.cells) {
+                if !predicate.matches_unit(cell.channel.unit) {
+                    continue;
+                }
+                if cell.invalid() {
+                    // A failed measurement is counted as invalid and never
+                    // enters extrema, zero counts or change detection. It has
+                    // no value, so numeric bounds cannot admit it either.
+                    accumulator.invalid += 1;
+                    continue;
+                }
                 if predicate.matches(cell.exact(), cell.channel.unit) {
                     accumulator.update(cell, row);
                 }

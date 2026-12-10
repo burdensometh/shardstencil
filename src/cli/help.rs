@@ -100,11 +100,22 @@ pub(super) fn print(mut output: impl Write, topic: Option<&str>) -> Result<()> {
             "Measurement filter: [--min DECIMAL] [--max DECIMAL] [--unit CODE]"
         )?;
         writeln!(output, "The minimum is inclusive and the maximum is exclusive. Filtering uses exact values before display rounding.")?;
+        writeln!(output, "A declared reserved code is a failed measurement: numeric bounds exclude it and statistics report it as invalid.")?;
     }
     if topic == Some("slice") {
         writeln!(
             output,
             "Ancestry retains required parents as empty groups; standalone removes absent parents."
+        )?;
+    }
+    if matches!(topic, None | Some("profile" | "reprofile")) {
+        writeln!(
+            output,
+            "Channel syntax: GROUP CHANNEL WORD_TYPE GAIN BIAS PLACES UNIT [RESERVED]"
+        )?;
+        writeln!(
+            output,
+            "An omitted RESERVED inherits the source declaration; - clears it. Measurement reprofile maps failures to the target code and rejects a real measurement that would encode to it."
         )?;
     }
     writeln!(

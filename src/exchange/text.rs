@@ -33,7 +33,7 @@ impl<W: Write> TextWriter<W> {
         )?;
         for channel in group.layout.channels() {
             let scale = channel.calibration;
-            writeln!(
+            write!(
                 self.output,
                 "channel {} {} {} {} {} {}",
                 channel.id,
@@ -43,6 +43,10 @@ impl<W: Write> TextWriter<W> {
                 scale.places(),
                 channel.unit
             )?;
+            if let Some(reserved) = channel.reserved {
+                write!(self.output, " {}", reserved.value())?;
+            }
+            writeln!(self.output)?;
         }
         writeln!(self.output, "data")?;
         self.open = Some(group.layout.clone());

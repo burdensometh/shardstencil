@@ -94,7 +94,7 @@ fn describe_channel(output: &mut impl Write, group: &VerifiedGroup) -> Result<()
             .expect("layout column");
         writeln!(
             output,
-            "channel group={} id={} word={} row_offset={} gain={} bias={} places={} unit={}",
+            "channel group={} id={} word={} row_offset={} gain={} bias={} places={} unit={} reserved={}",
             group.entry.id,
             channel.id,
             channel.word_type(),
@@ -102,7 +102,10 @@ fn describe_channel(output: &mut impl Write, group: &VerifiedGroup) -> Result<()
             calibration.gain(),
             calibration.bias(),
             calibration.places(),
-            channel.unit
+            channel.unit,
+            channel
+                .reserved
+                .map_or_else(|| "-".to_owned(), |word| word.value().to_string())
         )?;
     }
     Ok(())

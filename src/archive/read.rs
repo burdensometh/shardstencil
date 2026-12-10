@@ -3,7 +3,7 @@ use super::row::{decode_columns, Cell, DecodedRow};
 use crate::index::Directory;
 use crate::model::{Code, Fault, Group, Layout, Limits, Meter, Result, Selection, Version, Word};
 use crate::wire::{
-    decode_channel, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, FILE_HEADER_SIZE,
+    decode_channel, Crc32, Entry, FileHeader, GroupHeader, FILE_HEADER_SIZE,
     GROUP_HEADER_SIZE,
 };
 use std::collections::BTreeSet;
@@ -114,12 +114,14 @@ impl<R: Read + Seek> Archive<R> {
     ) -> Result<Layout> {
         let mut channels = Vec::with_capacity(usize::from(header.channels));
         let mut ids = BTreeSet::new();
-        let mut section = [0; CHANNEL_SIZE];
+        let size = header.channel_size();
+        let mut section = vec![0; size];
         let mut position = entry.start + GROUP_HEADER_SIZE as u64;
         for _ in 0..header.channels {
             self.input.read_at(position, &mut section)?;
             checksum.update(&section);
-            let channel = decode_channel(&section, self.version(), header.shared_places, position)?;
+            let channel =
+                decode_channel(&section, self.version(), header.shared_places, position)?;
             if !ids.insert(channel.id) {
                 return Err(
                     Fault::new(Code::Layout, format!("repeated channel {}", channel.id))
@@ -127,7 +129,7 @@ impl<R: Read + Seek> Archive<R> {
                 );
             }
             channels.push(channel);
-            position += CHANNEL_SIZE as u64;
+            position += size as u64;
         }
         let layout = Layout::new(channels)?;
         if layout.stride() != header.stride {

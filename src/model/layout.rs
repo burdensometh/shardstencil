@@ -125,9 +125,29 @@ pub struct Channel {
     pub signedness: Signedness,
     pub calibration: Calibration,
     pub unit: u16,
+    /// A raw code, still inside this channel's word width, that denotes a failed
+    /// measurement rather than a value. Absent when the channel cannot fail.
+    pub reserved: Option<Word>,
 }
 
 impl Channel {
+    /// Whether `word` is a declared failure code rather than a measurement.
+    pub fn invalid(self, word: Word) -> bool {
+        self.reserved == Some(word)
+    }
+
+    pub fn validate_reserved(self) -> Result<()> {
+        let Some(reserved) = self.reserved else {
+            return Ok(());
+        };
+        self.validate_word(reserved).map_err(|fault| {
+            Fault::new(
+                fault.code,
+                format!("channel {} reserved code {}", self.id, reserved.value()),
+            )
+        })
+    }
+
     pub fn validate_word(self, word: Word) -> Result<()> {
         let (min, max) = self.width.bounds(self.signedness);
         if !(min..=max).contains(&word.value()) {
@@ -171,6 +191,7 @@ impl Layout {
                     format!("invalid or repeated channel {}", channel.id),
                 ));
             }
+            channel.validate_reserved()?;
             starts.push(stride);
             stride += u32::from(channel.width.bytes());
         }
@@ -192,6 +213,14 @@ impl Layout {
 
     pub fn column(&self, id: u32) -> Option<usize> {
         self.by_id.get(&id).copied()
+    }
+
+    /// True when at least one channel declares a reserved failure code, which
+    /// selects the extended per-channel descriptor layout in the archive.
+    pub fn has_reserved(&self) -> bool {
+        self.channels
+            .iter()
+            .any(|channel| channel.reserved.is_some())
     }
 
     pub fn offset(&self, column: usize) -> Option<u32> {

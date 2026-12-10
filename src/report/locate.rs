@@ -36,14 +36,20 @@ pub fn describe_word<R: Read + Seek>(
         .in_group(request.group)
     })?;
     let (cell, wire) = reader.measure_word(request.row, column)?;
+    let invalid = cell.invalid();
+    let value = if invalid {
+        "invalid".to_owned()
+    } else {
+        cell.exact().to_string()
+    };
     let path = path
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join("/");
-    writeln!(output, "group={} path={path} row={} channel={} start={} end={} order={} kind={} raw={} value={} unit={}",
+    writeln!(output, "group={} path={path} row={} channel={} start={} end={} order={} kind={} raw={} value={value} invalid={invalid} unit={}",
         request.group, request.row, request.channel, cell.offset, cell.offset + u64::from(cell.channel.width.bytes()),
-        reader.metadata().entry.order.name(), cell.channel.word_type(), cell.raw.value(), cell.exact(), cell.channel.unit)?;
+        reader.metadata().entry.order.name(), cell.channel.word_type(), cell.raw.value(), cell.channel.unit)?;
     if detail {
         write!(output, "bytes=")?;
         for byte in wire {
@@ -59,6 +65,12 @@ pub fn describe_word<R: Read + Seek>(
             exact.coefficient(),
             exact.places()
         )?;
+        if invalid {
+            writeln!(
+                output,
+                "note=reserved failure code; the calibrated coefficient is shown only for the raw word"
+            )?;
+        }
     }
     Ok(())
 }

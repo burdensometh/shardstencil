@@ -314,10 +314,38 @@ fn compare_cell(
     report: &mut Reporter<impl Write>,
 ) -> Result<()> {
     let channel = l.channel.id;
-    let left_value = l.exact();
-    let right_value = r.exact();
-    if left_value != right_value {
-        report.difference("measurement", id, format_args!("row={row} channel={channel} left={left_value} right={right_value} left-offset={} right-offset={}", l.offset, r.offset))?;
+    let left_invalid = l.invalid();
+    let right_invalid = r.invalid();
+    if left_invalid != right_invalid {
+        report.difference(
+            "measurement",
+            id,
+            format_args!(
+                "row={row} channel={channel} left={} right={} left-offset={} right-offset={}",
+                if left_invalid { "invalid" } else { "measured" },
+                if right_invalid { "invalid" } else { "measured" },
+                l.offset,
+                r.offset
+            ),
+        )?;
+    } else if !left_invalid {
+        let left_value = l.exact();
+        let right_value = r.exact();
+        if left_value != right_value {
+            report.difference("measurement", id, format_args!("row={row} channel={channel} left={left_value} right={right_value} left-offset={} right-offset={}", l.offset, r.offset))?;
+        } else if mode == CompareMode::Representation && l.raw != r.raw {
+            report.difference(
+                "raw",
+                id,
+                format_args!(
+                    "row={row} channel={channel} left={} right={} left-offset={} right-offset={}",
+                    l.raw.value(),
+                    r.raw.value(),
+                    l.offset,
+                    r.offset
+                ),
+            )?;
+        }
     } else if mode == CompareMode::Representation && l.raw != r.raw {
         report.difference(
             "raw",

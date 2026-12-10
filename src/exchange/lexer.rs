@@ -88,6 +88,10 @@ impl<'a> Tokens<'a> {
             .ok_or_else(|| Fault::new(Code::TextSyntax, format!("missing {label}")))
     }
 
+    pub fn optional(&mut self) -> Option<&'a str> {
+        self.rest.next()
+    }
+
     pub fn number<T>(&mut self, label: &str) -> Result<T>
     where
         T: FromStr,

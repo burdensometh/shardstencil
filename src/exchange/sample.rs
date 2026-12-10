@@ -23,6 +23,7 @@ fn channel(
         signedness,
         calibration: scale,
         unit,
+        reserved: None,
     }
 }
 

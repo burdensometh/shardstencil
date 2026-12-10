@@ -79,9 +79,9 @@ fn write_channels(out: &mut impl Write, group: &VerifiedGroup) -> Result<()> {
         let scale = channel.calibration;
         let offset = layout.offset(column).expect("trusted column");
         writeln!(out,
-            "{{\"kind\":\"channel\",\"group\":{},\"channel\":{},\"word\":\"{}\",\"row_offset\":{offset},\"gain\":\"{}\",\"bias\":\"{}\",\"places\":{},\"unit\":{}}}",
+            "{{\"kind\":\"channel\",\"group\":{},\"channel\":{},\"word\":\"{}\",\"row_offset\":{offset},\"gain\":\"{}\",\"bias\":\"{}\",\"places\":{},\"unit\":{},\"reserved\":{}}}",
             group.entry.id, channel.id, channel.word_type(), scale.gain(), scale.bias(),
-            scale.places(), channel.unit)?;
+            scale.places(), channel.unit, nullable(channel.reserved.map(|word| word.value().to_string())))?;
     }
     Ok(())
 }

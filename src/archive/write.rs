@@ -1,7 +1,7 @@
 use crate::index::DirectoryBuilder;
 use crate::model::{Code, Fault, Group, Limits, Result, Version, Word};
 use crate::wire::{
-    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, ENTRY_SIZE,
+    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, ENTRY_SIZE,
     FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
 };
 use std::io::{Seek, SeekFrom, Write};
@@ -65,6 +65,7 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             shared_places: group.layout.check_version(self.version)?,
             stride: group.layout.stride(),
             crc: 0,
+            extended: group.layout.has_reserved(),
         };
         self.limits.group(header.known_size(), header.channels, 0)?;
         let position = self.directory.next_start();
@@ -73,7 +74,7 @@ impl<W: Write + Seek> ArchiveWriter<W> {
         self.failed = true;
         self.output.write_all(&[0; GROUP_HEADER_SIZE])?;
         for &channel in group.layout.channels() {
-            let bytes = encode_channel(channel, self.version);
+            let bytes = encode_channel(channel, self.version, header.extended);
             self.output.write_all(&bytes)?;
             checksum.update(&bytes);
         }
@@ -99,7 +100,7 @@ impl<W: Write + Seek> ArchiveWriter<W> {
         let rows = active.header.rows + 1;
         let stride = u64::from(active.header.stride);
         let size = GROUP_HEADER_SIZE as u64
-            + u64::from(active.header.channels) * CHANNEL_SIZE as u64
+            + u64::from(active.header.channels) * active.header.channel_size() as u64
             + u64::from(rows) * stride;
         self.limits
             .group(size, active.header.channels, rows)
