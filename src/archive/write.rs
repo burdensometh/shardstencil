@@ -1,8 +1,9 @@
+use super::page::{self, encode_table, page_count, PagePacer};
 use crate::index::DirectoryBuilder;
 use crate::model::{Code, Fault, Group, Limits, Result, Version, Word};
 use crate::wire::{
-    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, CHANNEL_SIZE, ENTRY_SIZE,
-    FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
+    encode_channel, encode_word, Crc32, Entry, FileHeader, GroupHeader, PageTag, CHANNEL_SIZE,
+    ENTRY_SIZE, FILE_HEADER_SIZE, GROUP_HEADER_SIZE,
 };
 use std::io::{Seek, SeekFrom, Write};
 
@@ -12,19 +13,49 @@ struct Active {
     position: u64,
     row: Vec<u8>,
     checksum: Crc32,
+    descriptor_crc: u32,
+    pager: Option<PagePacer>,
 }
 
 pub struct ArchiveWriter<W> {
     output: W,
     version: Version,
     limits: Limits,
+    page_size: Option<usize>,
     directory: DirectoryBuilder,
     active: Option<Active>,
     failed: bool,
 }
 
 impl<W: Write + Seek> ArchiveWriter<W> {
-    pub fn new(mut output: W, version: Version, limits: Limits) -> Result<Self> {
+    /// Create a legacy archive whose groups use one whole-group body CRC.
+    pub fn new(output: W, version: Version, limits: Limits) -> Result<Self> {
+        Self::new_inner(output, version, limits, None)
+    }
+
+    /// Create an archive whose groups store rows in independently checksummed
+    /// pages of roughly `page_size` payload bytes (final page may be shorter).
+    pub fn new_paged(
+        output: W,
+        version: Version,
+        limits: Limits,
+        page_size: usize,
+    ) -> Result<Self> {
+        if page_size == 0 {
+            return Err(Fault::new(Code::Budget, "paged page size must be positive"));
+        }
+        if page_size > u32::MAX as usize {
+            return Err(Fault::new(Code::Budget, "paged page size exceeds u32 range"));
+        }
+        Self::new_inner(output, version, limits, Some(page_size))
+    }
+
+    fn new_inner(
+        mut output: W,
+        version: Version,
+        limits: Limits,
+        page_size: Option<usize>,
+    ) -> Result<Self> {
         limits.validate()?;
         if output.seek(SeekFrom::End(0))? != 0 {
             return Err(Fault::new(Code::Conflict, "output stream must be empty"));
@@ -35,6 +66,7 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             output,
             version,
             limits,
+            page_size,
             directory: DirectoryBuilder::default(),
             active: None,
             failed: false,
@@ -56,6 +88,11 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             .check_group(group.id, group.parent, self.limits.depth)?;
         let total = self.directory.count() + 1;
         Limits::bound("groups", u64::from(total), u64::from(self.limits.groups))?;
+        let page_tag = if self.page_size.is_some() {
+            PageTag::Paged
+        } else {
+            PageTag::Whole
+        };
         let header = GroupHeader {
             id: group.id,
             parent: group.parent,
@@ -65,24 +102,43 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             shared_places: group.layout.check_version(self.version)?,
             stride: group.layout.stride(),
             crc: 0,
+            page_tag,
         };
-        self.limits.group(header.known_size(), header.channels, 0)?;
+        // A paged group always appends at least the 40-byte table header, even
+        // when it has zero rows and therefore zero page records.
+        let initial_length = header.known_size()
+            + if page_tag == PageTag::Paged {
+                page::table_length(0) as u64
+            } else {
+                0
+            };
+        self.limits.group(initial_length, header.channels, 0)?;
         let position = self.directory.next_start();
-        self.check_footprint(position, header.known_size(), total)?;
+        self.check_footprint(position, initial_length, total)?;
         let mut checksum = Crc32::default();
+        let mut descriptor_checksum = Crc32::default();
         self.failed = true;
         self.output.write_all(&[0; GROUP_HEADER_SIZE])?;
         for &channel in group.layout.channels() {
             let bytes = encode_channel(channel, self.version);
             self.output.write_all(&bytes)?;
             checksum.update(&bytes);
+            descriptor_checksum.update(&bytes);
         }
+        let payload_start =
+            position + GROUP_HEADER_SIZE as u64 + u64::from(header.channels) * CHANNEL_SIZE as u64;
+        let pager = match self.page_size {
+            Some(page_size) => Some(PagePacer::new(page_size, payload_start)?),
+            None => None,
+        };
         self.active = Some(Active {
             row: vec![0; header.stride as usize],
             group,
             header,
             position,
             checksum,
+            descriptor_crc: descriptor_checksum.finish(),
+            pager,
         });
         self.failed = false;
         Ok(())
@@ -98,9 +154,15 @@ impl<W: Write + Seek> ArchiveWriter<W> {
         let group_error = |fault: Fault| fault.in_group(id);
         let rows = active.header.rows + 1;
         let stride = u64::from(active.header.stride);
+        let payload_bytes = u64::from(rows) * stride;
+        let table_reserve = match &active.pager {
+            Some(_) => page::table_length(page_count(payload_bytes, self.page_size.unwrap())) as u64,
+            None => 0,
+        };
         let size = GROUP_HEADER_SIZE as u64
             + u64::from(active.header.channels) * CHANNEL_SIZE as u64
-            + u64::from(rows) * stride;
+            + payload_bytes
+            + table_reserve;
         self.limits
             .group(size, active.header.channels, rows)
             .map_err(group_error)?;
@@ -131,6 +193,9 @@ impl<W: Write + Seek> ArchiveWriter<W> {
         self.failed = true;
         self.output.write_all(&active.row)?;
         active.checksum.update(&active.row);
+        if let Some(pager) = active.pager.as_mut() {
+            pager.feed(&active.row);
+        }
         active.header.rows = rows;
         self.failed = false;
         Ok(())
@@ -142,24 +207,48 @@ impl<W: Write + Seek> ArchiveWriter<W> {
             .active
             .take()
             .ok_or_else(|| Fault::new(Code::Conflict, "no group is open"))?;
-        active.header.crc = active.checksum.finish();
-        let length = active.header.known_size();
+        let legacy_length = active.header.known_size();
+        let entry_crc;
+        let total_length;
+        if let Some(pager) = active.pager.take() {
+            let records = pager.finish();
+            let page_size_hint = self.page_size.expect("paged writer has a page size") as u32;
+            let payload_len = u64::from(active.header.rows) * u64::from(active.header.stride);
+            let (table, table_crc) = encode_table(
+                active.header.stride,
+                payload_len,
+                page_size_hint,
+                active.descriptor_crc,
+                &records,
+            );
+            entry_crc = table_crc;
+            active.header.crc = table_crc;
+            active.header.page_tag = PageTag::Paged;
+            total_length = legacy_length + table.len() as u64;
+            self.failed = true;
+            // The output cursor is already at the end of the row payload.
+            self.output.write_all(&table)?;
+        } else {
+            entry_crc = active.checksum.finish();
+            active.header.crc = entry_crc;
+            total_length = legacy_length;
+        }
         let entry = Entry {
             id: active.group.id,
             parent: active.group.parent,
             start: active.position,
-            length,
+            length: total_length,
             rows: active.header.rows,
             channels: active.header.channels,
             order: active.group.order,
-            crc: active.header.crc,
+            crc: entry_crc,
         };
         self.failed = true;
         self.directory.add(entry, self.limits.depth)?;
         self.output.seek(SeekFrom::Start(active.position))?;
         self.output.write_all(&active.header.encode())?;
         self.output
-            .seek(SeekFrom::Start(active.position + length))?;
+            .seek(SeekFrom::Start(active.position + total_length))?;
         self.failed = false;
         Ok(())
     }

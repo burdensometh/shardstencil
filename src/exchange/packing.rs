@@ -169,6 +169,28 @@ pub fn pack(
     required_version: Option<Version>,
     limits: Limits,
 ) -> Result<ImportSummary> {
+    pack_inner(input, output, required_version, limits, None)
+}
+
+/// Pack shardtext into a paged archive with independently checksummed pages of
+/// roughly `page_size` payload bytes.
+pub fn pack_paged(
+    input: impl BufRead,
+    output: impl Write + Seek,
+    required_version: Option<Version>,
+    limits: Limits,
+    page_size: usize,
+) -> Result<ImportSummary> {
+    pack_inner(input, output, required_version, limits, Some(page_size))
+}
+
+fn pack_inner(
+    input: impl BufRead,
+    output: impl Write + Seek,
+    required_version: Option<Version>,
+    limits: Limits,
+    page_size: Option<usize>,
+) -> Result<ImportSummary> {
     limits.validate()?;
     let mut lines = Lines::new(input, limits.text_line_bytes, limits.work_bytes);
     let version = loop {
@@ -192,8 +214,12 @@ pub fn pack(
         )
         .on_line(lines.number()));
     }
+    let writer = match page_size {
+        Some(page_size) => ArchiveWriter::new_paged(output, version, limits, page_size)?,
+        None => ArchiveWriter::new(output, version, limits)?,
+    };
     let mut parser = Parser {
-        writer: ArchiveWriter::new(output, version, limits)?,
+        writer,
         state: TextState::Between,
         groups: 0,
         rows: 0,

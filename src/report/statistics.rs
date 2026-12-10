@@ -122,14 +122,21 @@ pub fn statistics_where<R: Read + Seek>(
         if columns.is_empty() {
             continue;
         }
-        for row in selection.rows.within(entry.rows) {
-            let decoded = group.row(row, &columns)?;
-            result.visited_rows += 1;
-            for (accumulator, cell) in stats.iter_mut().zip(decoded.cells) {
+        let mut visited = 0u64;
+        let ranges = group.visit_ranges(&selection, |row| {
+            visited += 1;
+            for (accumulator, cell) in stats.iter_mut().zip(row.cells) {
                 if predicate.matches(cell.exact(), cell.channel.unit) {
-                    accumulator.update(cell, row);
+                    accumulator.update(cell, row.row);
                 }
             }
+            Ok(())
+        })?;
+        result.visited_rows += visited;
+        for range in ranges {
+            result
+                .rejected
+                .push(Issue::localized(entry, range.fault)?);
         }
         for accumulator in stats {
             accumulator.write(&mut output, entry.id)?;

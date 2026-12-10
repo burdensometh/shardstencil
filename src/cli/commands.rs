@@ -70,22 +70,36 @@ pub(super) fn dispatch(
             input,
             output: path,
             version,
+            page_size,
         } => {
             let mut file = AtomicFile::create(path)?;
             let summary = if input.as_os_str() == OsStr::new("-") {
-                exchange::pack(io::stdin().lock(), file.file(), version, limits)?
+                let stdin = io::stdin().lock();
+                match page_size {
+                    Some(page_size) => {
+                        exchange::pack_paged(stdin, file.file(), version, limits, page_size)?
+                    }
+                    None => exchange::pack(stdin, file.file(), version, limits)?,
+                }
             } else {
                 let source = File::open(input)?;
-                exchange::pack(BufReader::new(source), file.file(), version, limits)?
+                let reader = BufReader::new(source);
+                match page_size {
+                    Some(page_size) => {
+                        exchange::pack_paged(reader, file.file(), version, limits, page_size)?
+                    }
+                    None => exchange::pack(reader, file.file(), version, limits)?,
+                }
             };
             file.publish()?;
             writeln!(
                 stderr,
-                "packed version={} groups={} rows={} text-bytes={}",
+                "packed version={} groups={} rows={} text-bytes={} pages={}",
                 summary.version.number(),
                 summary.groups,
                 summary.rows,
-                summary.text_bytes
+                summary.text_bytes,
+                page_size.map_or_else(|| "whole-crc".to_owned(), |size| size.to_string()),
             )?;
             OK
         }

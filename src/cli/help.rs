@@ -4,8 +4,8 @@ use std::io::Write;
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "pack",
-        "SOURCE ARCHIVE [--version 1|2]",
-        "Import a shardtext file; use - to read text from stdin.",
+        "SOURCE ARCHIVE [--version 1|2] [--page-size N]",
+        "Import a shardtext file; use - to read text from stdin. --page-size N writes independently checksummed pages (a row may cross two pages).",
     ),
     (
         "unpack",

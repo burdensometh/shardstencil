@@ -1,5 +1,5 @@
 use super::{AuditSummary, Issue};
-use crate::archive::{Archive, VerifiedGroup};
+use crate::archive::{Archive, PageScan, RowRangeRejection, VerifiedGroup};
 use crate::model::{Fault, Result, Scope};
 use std::fmt::Write as _;
 use std::io::{Read, Seek, Write};
@@ -26,14 +26,20 @@ pub fn audit_json<R: Read + Seek>(
             .path(entry.id)
             .expect("trusted directory id");
         match archive.group(entry.id) {
-            Ok(reader) => {
+            Ok(mut reader) => {
+                let scan = reader.scan_page_ranges()?;
                 let metadata = reader.metadata();
-                write_group(&mut output, metadata, &path)?;
+                write_group(&mut output, metadata, &path, Some(&scan))?;
                 if layout {
                     write_channels(&mut output, metadata)?;
                 }
+                for range in &scan.ranges {
+                    write_row_range(&mut output, range)?;
+                    let issue = Issue::localized(entry, range.fault.clone())?;
+                    summary.rejected.push(issue);
+                }
                 summary.healthy += 1;
-                summary.healthy_rows += u64::from(entry.rows);
+                summary.healthy_rows += scan.confirmed_rows;
             }
             Err(fault) => {
                 let issue = Issue::localized(entry, fault)?;
@@ -52,9 +58,23 @@ pub fn audit_json<R: Read + Seek>(
     Ok(summary)
 }
 
-fn write_group(out: &mut impl Write, group: &VerifiedGroup, path: &[u32]) -> Result<()> {
+fn write_group(
+    out: &mut impl Write,
+    group: &VerifiedGroup,
+    path: &[u32],
+    scan: Option<&PageScan>,
+) -> Result<()> {
     let entry = group.entry;
     let end = entry.end().expect("trusted extent");
+    let page_fields = scan
+        .filter(|scan| scan.total_pages > 0)
+        .map(|scan| {
+            format!(
+                ",\"pages\":{},\"bad_pages\":{},\"confirmed_rows\":{}",
+                scan.total_pages, scan.bad_pages, scan.confirmed_rows
+            )
+        })
+        .unwrap_or_default();
     write!(
         out,
         "{{\"kind\":\"group\",\"group\":{},\"status\":\"healthy\",\"path\":[",
@@ -67,9 +87,19 @@ fn write_group(out: &mut impl Write, group: &VerifiedGroup, path: &[u32]) -> Res
         write!(out, "{part}")?;
     }
     writeln!(out,
-        "],\"order\":\"{}\",\"rows\":{},\"channels\":{},\"start\":{},\"end\":{end},\"first_row\":{},\"stride\":{},\"crc32\":\"{:08x}\"}}",
+        "],\"order\":\"{}\",\"rows\":{},\"channels\":{},\"start\":{},\"end\":{end},\"first_row\":{},\"stride\":{},\"crc32\":\"{:08x}\"{page_fields}}}",
         entry.order.name(), entry.rows, entry.channels, entry.start, group.first_row,
         group.specification.layout.stride(), entry.crc)?;
+    Ok(())
+}
+
+fn write_row_range(out: &mut impl Write, range: &RowRangeRejection) -> Result<()> {
+    let fault = &range.fault;
+    let detail = quoted(&fault.detail);
+    let offset = nullable(fault.offset);
+    writeln!(out,
+        "{{\"kind\":\"row-range\",\"group\":{},\"start_row\":{},\"end_row\":{},\"page\":{},\"code\":\"{}\",\"offset\":{offset},\"detail\":{detail}}}",
+        range.group, range.start_row, range.end_row, range.page, fault.code.name())?;
     Ok(())
 }
 

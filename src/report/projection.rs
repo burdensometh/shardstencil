@@ -118,12 +118,17 @@ pub fn export_where<R: Read + Seek>(
             continue;
         }
         summary.confirmed_groups += 1;
-        group.visit(selection, |row| {
+        let ranges = group.visit_ranges(selection, |row| {
             let emitted = writer.row(&row, predicate)?;
             summary.emitted_rows += u64::from(emitted > 0);
             summary.emitted_words += emitted as u64;
             Ok(())
         })?;
+        for range in ranges {
+            summary
+                .rejected
+                .push(Issue::localized(entry, range.fault)?);
+        }
     }
     writer.output.flush()?;
     Ok(summary)

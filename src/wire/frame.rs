@@ -1,5 +1,5 @@
 use super::bytes::{order_code, parent_id, put, require_zero, u16_at, u32_at, u64_at, word_order};
-use super::{Crc32, CHANNEL_SIZE};
+use super::{Crc32, PageTag, CHANNEL_SIZE};
 use crate::model::{Code, Fault, Order, Result, Version};
 
 pub const FILE_HEADER_SIZE: usize = 40;
@@ -109,6 +109,7 @@ pub struct GroupHeader {
     pub shared_places: u8,
     pub stride: u32,
     pub crc: u32,
+    pub page_tag: PageTag,
 }
 
 impl GroupHeader {
@@ -123,6 +124,7 @@ impl GroupHeader {
         bytes[19] = self.shared_places;
         put(&mut bytes, 20, &self.stride.to_le_bytes());
         put(&mut bytes, 24, &self.crc.to_le_bytes());
+        put(&mut bytes, 28, &self.page_tag.marker().to_le_bytes());
         bytes
     }
 
@@ -130,7 +132,7 @@ impl GroupHeader {
         if &bytes[..4] != b"GRP!" {
             return Err(Fault::new(Code::GroupHeader, "invalid group signature").at(start));
         }
-        require_zero(&bytes[28..32], Code::GroupHeader, start + 28)?;
+        let page_tag = PageTag::from_marker(u32_at(bytes, 28), start + 28)?;
         Ok(Self {
             id: u32_at(bytes, 4),
             parent: parent_id(u32_at(bytes, 8)),
@@ -140,6 +142,7 @@ impl GroupHeader {
             shared_places: bytes[19],
             stride: u32_at(bytes, 20),
             crc: u32_at(bytes, 24),
+            page_tag,
         })
     }
 
@@ -186,13 +189,15 @@ impl GroupHeader {
                 20,
             ));
         }
-        if self.known_size() != entry.length {
+        if self.known_size() != entry.length && self.page_tag == PageTag::Whole {
             return Err(fault(
                 Code::Layout,
                 "group size disagrees with trusted interval",
                 20,
             ));
         }
+        // Paged groups append the page table after the row payload; the reader
+        // validates that the table reaches the trusted group end exactly.
         Ok(())
     }
 }

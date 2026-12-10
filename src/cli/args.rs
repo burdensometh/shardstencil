@@ -16,6 +16,7 @@ pub(super) enum Operation {
         input: PathBuf,
         output: PathBuf,
         version: Option<Version>,
+        page_size: Option<usize>,
     },
     Unpack {
         input: PathBuf,
@@ -100,7 +101,8 @@ fn kind(token: &str) -> Option<Kind> {
     match token {
         "meter" | "layout" | "help" | "detail" | "require-channels" => Some(Kind::Switch),
         "file-bytes" | "group-bytes" | "groups" | "max-channels" | "max-rows" | "depth"
-        | "work-bytes" | "page-bytes" | "line-bytes" | "group" | "tree" | "rows" | "channels"
+        | "work-bytes" | "page-bytes" | "page-size" | "line-bytes" | "group" | "tree"
+        | "rows" | "channels"
         | "format" | "display" | "version" | "extra-rows" | "row" | "channel" | "mode"
         | "report-limit" | "scale" | "min" | "max" | "unit" => Some(Kind::Value),
         _ => None,
@@ -379,10 +381,15 @@ impl Request {
         let operation = match verb {
             "pack" => {
                 let (input, output) = options.pair()?;
+                let page_size = options.number::<usize>("page-size")?;
+                if let Some(0) = page_size {
+                    return Err(usage("--page-size must be a positive number of bytes"));
+                }
                 Operation::Pack {
                     input,
                     output: required_file(output)?,
                     version: options.version()?,
+                    page_size,
                 }
             }
             "unpack" => {

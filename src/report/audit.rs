@@ -1,4 +1,4 @@
-use crate::archive::{Archive, VerifiedGroup};
+use crate::archive::{Archive, PageScan, VerifiedGroup};
 use crate::model::{Code, Fault, Result, Scope};
 use crate::wire::Entry;
 use std::io::{Read, Seek, Write};
@@ -62,15 +62,29 @@ impl AuditSummary {
     }
 }
 
-fn describe_metadata(output: &mut impl Write, group: &VerifiedGroup, path: &[u32]) -> Result<()> {
+fn describe_metadata(
+    output: &mut impl Write,
+    group: &VerifiedGroup,
+    path: &[u32],
+    scan: Option<&PageScan>,
+) -> Result<()> {
     let entry = group.entry;
     let path = path
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join("/");
+    let page_detail = scan
+        .filter(|scan| scan.total_pages > 0)
+        .map(|scan| {
+            format!(
+                " pages={} bad-pages={} confirmed-rows={}",
+                scan.total_pages, scan.bad_pages, scan.confirmed_rows
+            )
+        })
+        .unwrap_or_default();
     writeln!(output,
-        "healthy group={} path={path} order={} rows={} channels={} start={} end={} first_row={} stride={} crc={:08x}",
+        "healthy group={} path={path} order={} rows={} channels={} start={} end={} first_row={} stride={} crc={:08x}{page_detail}",
         entry.id,
         entry.order.name(),
         entry.rows,
@@ -129,13 +143,19 @@ pub fn audit<R: Read + Seek>(
             .path(entry.id)
             .expect("trusted directory id");
         match archive.group(entry.id) {
-            Ok(group) => {
-                describe_metadata(&mut output, group.metadata(), &path)?;
+            Ok(mut group) => {
+                let scan = group.scan_page_ranges()?;
+                describe_metadata(&mut output, group.metadata(), &path, Some(&scan))?;
                 if layout {
                     describe_channel(&mut output, group.metadata())?;
                 }
+                for range in &scan.ranges {
+                    let issue = Issue::localized(entry, range.fault.clone())?;
+                    issue.line(&mut output)?;
+                    summary.rejected.push(issue);
+                }
                 summary.healthy += 1;
-                summary.healthy_rows += u64::from(entry.rows);
+                summary.healthy_rows += scan.confirmed_rows;
             }
             Err(fault) => {
                 let issue = Issue::localized(entry, fault)?;

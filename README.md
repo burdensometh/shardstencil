@@ -15,7 +15,9 @@ The crate uses Rust 1.85 or later and the standard library. Run `shardstencil he
 ```sh
 shardstencil sample demo.txt
 shardstencil pack demo.txt demo.ssw
+shardstencil pack demo.txt demo-paged.ssw --page-size 7
 shardstencil audit demo.ssw --layout --meter
+shardstencil audit demo-paged.ssw --layout
 shardstencil export demo.ssw --tree 30 --rows 0:2 --channels 2,8 --format jsonl
 shardstencil locate demo.ssw --group 12 --row 0 --channel 8
 shardstencil stats demo.ssw --group 30
@@ -25,6 +27,10 @@ shardstencil compare demo.ssw copy.ssw --mode representation
 ```
 
 `slice` copies selected rows and channels to a new archive. Its default mode represents required ancestors as empty groups. Use `--mode standalone` to omit unselected ancestors and detach the new roots. The operation renumbers rows from zero within the new file. Run `export` to retain source row numbers and offsets.
+
+## Paged archives with independent page integrity
+
+`pack --page-size N` writes a paged group (`PG1!` marker): the unchanged fixed-stride row stream is split into pages of about `N` bytes, each with its own CRC-32, and a CRC-protected page table binds every page to its absolute extent. A row may cross two pages. Reading such an archive delivers a row only when **every page covering the complete row** verifies — selecting a single channel does not narrow that requirement. Delivered rows keep their original in-group row number, physical word offsets and exact values. A bad page rejects exactly the contiguous row range that touches it (reported by `export`, `stats` and `audit` as a row-range issue with exit 3 when anything was rejected); loss of the page-table attribution rejects the whole group range while other groups continue. Legacy files with the original whole-group CRC (the default `pack` output, and all SSW1/SSW2 archives) are read by the unchanged rules. `unpack`, `convert`, `reprofile`, `slice` and `locate` remain strict and stop at the first unconfirmable row.
 
 `profile` writes editable group and channel declarations. `reprofile` applies the sheet to an archive: `--mode measurement` requires every affected value to map exactly onto a word in the new profile with the same unit code. `--mode raw` keeps each raw word and changes how it is represented or interpreted. `convert` handles shared-scale SSW1 and per-channel-scale SSW2. Use `convert --scale N` to re-express calibration coefficients exactly when their new values fit.
 
